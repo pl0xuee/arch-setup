@@ -1505,17 +1505,15 @@ bj_home="$tmp/bjhome"
 bj_user="${USER:-$(id -un)}"
 mkdir -p "$bj_home/.config/omarchy/plugins/$bj_user.bar" \
          "$bj_home/.config/omarchy/plugins/crmne.hyprmoncfg"
-# A synthetic complete patch keeps the layout test independent of installed QML.
-# The tray is no longer patched: Omarchy 4.5 already collapses its drawer.
-bj_repo="$tmp/bjrepo"
-mkdir -p "$bj_repo/omarchy/patches"
-printf 'patched\n' > "$bj_home/.config/omarchy/plugins/$bj_user.bar/Bar.qml"
-printf -- '--- a/Bar.qml\n+++ b/Bar.qml\n@@ -1 +1 @@\n-stock\n+patched\n' \
-    > "$bj_repo/omarchy/patches/bar-islands.patch"
+# The island clone an earlier run selected, with its monitor list: the layout
+# step has to put both back to stock.
+bj_repo="$tmp/bjrepo"; mkdir -p "$bj_repo"
 cat > "$bj_home/.config/omarchy/shell.json" <<'JSON'
 {
   "version": 1,
   "bar": {
+    "id": "BJ_USER.bar",
+    "monitors": ["DP-1"],
     "position": "top",
     "layout": {
       "left": [ { "id": "omarchy.menu" } ],
@@ -1525,10 +1523,10 @@ cat > "$bj_home/.config/omarchy/shell.json" <<'JSON'
   }
 }
 JSON
+sed -i "s/BJ_USER/$bj_user/" "$bj_home/.config/omarchy/shell.json"
 ( HOME="$bj_home"; DESKTOP=omarchy; DRY_RUN=0
   OMARCHY_CLOCK_FORMAT="ddd d MMM h:mm AP"; OMARCHY_CLOCK_FORMAT_VERTICAL="h"
   OMARCHY_BAR_RIGHT_EXTRA=(omarchy.dropbox crmne.hyprmoncfg acme.not-installed)
-  OMARCHY_BAR_MONITORS=(DP-1)
   REPO_DIR="$bj_repo" omarchy_bar_layout ) >/dev/null 2>&1
 
 bj_read() { python -c "
@@ -1541,19 +1539,17 @@ print(','.join(r))
 print(c[0]['format'] if c else '')
 " 2>/dev/null; }
 
-check_eq "bar.id points at the cloned bar"  "$bj_user.bar" "$(bj_read | sed -n 1p)"
+check_eq "the island clone's bar.id is dropped (stock bar)" "" "$(bj_read | sed -n 1p)"
 check_eq "the stock tray stays, and extras follow it" \
          "omarchy.tray,omarchy.dropbox,crmne.hyprmoncfg,omarchy.power" "$(bj_read | sed -n 2p)"
 check_eq "the clock format is applied" "ddd d MMM h:mm AP" "$(bj_read | sed -n 3p)"
 # (acme.not-installed is in the extras list too: a third-party widget whose
 # plugin never landed must not be written into the bar as a dangling id.)
 
-# The monitor list only means anything to the patched clone, but writing it is
-# harmless on a stock bar, which has no such key and ignores it.
-if grep -q '"DP-1"' "$bj_home/.config/omarchy/shell.json"; then
-    pass "the monitor list is written to shell.json"
+if grep -q '"monitors"' "$bj_home/.config/omarchy/shell.json"; then
+    fail "the clone's monitor list is removed" "only the retired clone read it"
 else
-    fail "the monitor list is written to shell.json" "the bar would appear on every screen"
+    pass "the clone's monitor list is removed"
 fi
 
 # Widgets the user has since moved must not be re-added, and a second run must
@@ -1562,7 +1558,6 @@ bj_once="$(cat "$bj_home/.config/omarchy/shell.json")"
 ( HOME="$bj_home"; DESKTOP=omarchy; DRY_RUN=0
   OMARCHY_CLOCK_FORMAT="ddd d MMM h:mm AP"; OMARCHY_CLOCK_FORMAT_VERTICAL="h"
   OMARCHY_BAR_RIGHT_EXTRA=(omarchy.dropbox crmne.hyprmoncfg acme.not-installed)
-  OMARCHY_BAR_MONITORS=(DP-1)
   REPO_DIR="$bj_repo" omarchy_bar_layout ) >/dev/null 2>&1
 check_eq "a second run changes nothing" "$bj_once" "$(cat "$bj_home/.config/omarchy/shell.json")"
 
@@ -1583,31 +1578,40 @@ PY
 ( HOME="$bj_home"; DESKTOP=omarchy; DRY_RUN=0
   OMARCHY_CLOCK_FORMAT="ddd d MMM h:mm AP"; OMARCHY_CLOCK_FORMAT_VERTICAL="h"
   OMARCHY_BAR_RIGHT_EXTRA=(omarchy.dropbox crmne.hyprmoncfg acme.not-installed)
-  OMARCHY_BAR_MONITORS=(DP-1)
   REPO_DIR="$bj_repo" omarchy_bar_layout ) >/dev/null 2>&1
 check_eq "a leftover tray clone id is put back on the stock tray" \
          "omarchy.tray,omarchy.dropbox,crmne.hyprmoncfg,omarchy.power" "$(bj_read | sed -n 2p)"
 
-# Pointing shell.json at a plugin directory that isn't there is how you get a
-# desktop with no bar at all, so the id is only claimed when the clone exists.
+# A custom bar id that isn't the island clone is the user's and stays.
 bj2_home="$tmp/bjhome2"; mkdir -p "$bj2_home/.config/omarchy"
 cp "$bj_home/.config/omarchy/shell.json" "$bj2_home/.config/omarchy/shell.json"
 python - "$bj2_home/.config/omarchy/shell.json" <<'PY'
 import json,sys
-p=sys.argv[1]; d=json.load(open(p)); d["bar"].pop("id",None)
+p=sys.argv[1]; d=json.load(open(p)); d["bar"]["id"]="acme.bar"
 json.dump(d,open(p,"w"),indent=2,sort_keys=True)
 PY
 ( HOME="$bj2_home"; DESKTOP=omarchy; DRY_RUN=0
   OMARCHY_CLOCK_FORMAT="x"; OMARCHY_CLOCK_FORMAT_VERTICAL="x"
   OMARCHY_BAR_RIGHT_EXTRA=()
-  OMARCHY_BAR_MONITORS=()
   REPO_DIR="$bj_repo" omarchy_bar_layout ) >/dev/null 2>&1
-if grep -q '"id": "'"$bj_user"'.bar"' "$bj2_home/.config/omarchy/shell.json"; then
-    fail "no cloned bar id is written when the clone is missing" \
-         "shell.json points at a plugin that doesn't exist — that's a blank bar"
+if grep -q '"id": "acme.bar"' "$bj2_home/.config/omarchy/shell.json"; then
+    pass "a user's own custom bar id is left alone"
 else
-    pass "no cloned bar id is written when the clone is missing"
+    fail "a user's own custom bar id is left alone" "$(cat "$bj2_home/.config/omarchy/shell.json")"
 fi
+
+# The old clone is removed once the layout no longer selects it, and kept while
+# it still does (removing a selected bar would leave the shell without it).
+rb_bin="$tmp/rbbin"; rb_log="$tmp/rb.log"; mkdir -p "$rb_bin"
+printf '#!/bin/sh\necho "$*" >> %q\n' "$rb_log" > "$rb_bin/omarchy"; chmod +x "$rb_bin/omarchy"
+: > "$rb_log"
+( HOME="$bj_home"; PATH="$rb_bin:$PATH"; DRY_RUN=0; omarchy_retire_bar_clone ) >/dev/null 2>&1
+check_eq "the unselected island clone is removed" "plugin remove $bj_user.bar --yes" "$(cat "$rb_log")"
+rb_home="$tmp/rbhome"; mkdir -p "$rb_home/.config/omarchy/plugins/$bj_user.bar"
+printf '{"bar":{"id":"%s.bar"}}\n' "$bj_user" > "$rb_home/.config/omarchy/shell.json"
+: > "$rb_log"
+( HOME="$rb_home"; PATH="$rb_bin:$PATH"; DRY_RUN=0; omarchy_retire_bar_clone ) >/dev/null 2>&1
+check_eq "a clone shell.json still selects is kept" "" "$(cat "$rb_log")"
 
 # A plugin installed by hand from its README usually has an origin without the
 # .git suffix. That is still the same plugin, and `omarchy plugin add` on it
@@ -1621,7 +1625,6 @@ chmod +x "$pg_bin/omarchy"
 : > "$pg_log"
 ( HOME="$pg_home"; PATH="$pg_bin:$PATH"; DRY_RUN=0
   OMARCHY_PLUGINS_GIT=(https://example.com/acme/widget.git https://example.com/acme/other.git)
-  omarchy_clone_and_patch() { :; }
   omarchy_plugins ) >/dev/null 2>&1
 if grep -q 'acme/widget' "$pg_log"; then
     fail "a plugin cloned without the .git suffix counts as installed" "$(cat "$pg_log")"
@@ -1634,51 +1637,16 @@ else
     fail "a missing plugin is added without --enable (the layout step places it)" "$(cat "$pg_log")"
 fi
 
-# ── the QML patches ───────────────────────────────────────────────────────────
-if [[ -f "$REPO_ROOT/omarchy/patches/bar-islands.patch" ]]; then
-    pass "omarchy/patches/bar-islands.patch is vendored"
-else
-    fail "omarchy/patches/bar-islands.patch is vendored" "the step would warn and run the stock bar"
-fi
-# Retired on Omarchy 4.5: the stock tray already collapses. Keeping a patch
-# that cannot apply just warns on every run.
-if [[ -f "$REPO_ROOT/omarchy/patches/tray-collapse.patch" ]]; then
-    fail "the tray-collapse patch stays retired" "it no longer applies, and every run would warn"
-else
-    pass "the tray-collapse patch stays retired"
-fi
-
-# The patches are context diffs against Omarchy's own shell. On a box that has
-# it, check they still apply — this is the early warning that an omarchy update
-# has moved the code out from under them, before a run reports it as a warning
-# and quietly leaves you with a stock bar.
-if have patch && [[ -r /usr/share/omarchy/shell/plugins/bar/Bar.qml ]]; then
-    for pair in "bar-islands:/usr/share/omarchy/shell/plugins/bar/Bar.qml:Bar.qml"; do
-        pname="${pair%%:*}"; rest="${pair#*:}"; upstream="${rest%%:*}"; fname="${rest##*:}"
-        pdir="$(mktemp -d)"; cp "$upstream" "$pdir/$fname"
-        if patch -p1 --forward --batch --fuzz=0 --dry-run -s -d "$pdir" < "$REPO_ROOT/omarchy/patches/$pname.patch" >/dev/null 2>&1; then
-            pass "$pname.patch still applies to this machine's $fname"
-            # Exercise the installer's staged publication on a fresh upstream
-            # copy, not just patch(1) or an already-customized live plugin.
-            if omarchy_apply_patch "$pdir" "$REPO_ROOT/omarchy/patches/$pname.patch" "$fname" >/dev/null 2>&1; then
-                pass "the installer applies $pname.patch to a fresh plugin copy"
-            else
-                fail "the installer applies $pname.patch to a fresh plugin copy"
-            fi
-            if omarchy_patch_applied "$pdir" "$REPO_ROOT/omarchy/patches/$pname.patch"; then
-                pass "$pname.patch is recognized after applying to this machine's $fname"
-            else
-                fail "$pname.patch is recognized after applying" "a re-run would disable the clone"
-            fi
-        else
-            fail "$pname.patch still applies to this machine's $fname" \
-                 "regenerate it against the installed Omarchy, or the bar comes back stock"
-        fi
-        rm -rf "$pdir"
-    done
-else
-    printf '  %s·%s no Omarchy shell installed — skipping the patch-applies check\n' "$DIM" "$RESET"
-fi
+# ── retired QML patches ───────────────────────────────────────────────────────
+# Omarchy 4.6 gives a replacement bar's widgets no first-party services (the
+# agents panel loses local models), so the island clone and its patch are gone.
+for f in bar-islands.patch tray-collapse.patch; do
+    if [[ -f "$REPO_ROOT/omarchy/patches/$f" ]]; then
+        fail "$f stays retired" "the stock bar is used now"
+    else
+        pass "$f stays retired"
+    fi
+done
 
 # The background named in install.sh has to be one of the files this repo
 # actually carries, or the step warns and leaves the stock wallpaper up. Either
@@ -2068,60 +2036,6 @@ else
     fail "real launcher repair still writes files and refreshes the index"
 fi
 
-# The first hunk would succeed and the second fail if run against live QML.
-patch_case="$tmp/atomic-patch"
-mkdir -p "$patch_case"
-printf 'alpha\n2\n3\n4\nunexpected\n' > "$patch_case/Bar.qml"
-chmod 640 "$patch_case/Bar.qml"
-cat > "$tmp/two-hunks.patch" <<'PATCH'
---- a/Bar.qml
-+++ b/Bar.qml
-@@ -1 +1 @@
--alpha
-+beta
-@@ -5 +5 @@
--omega
-+zeta
-PATCH
-before="$(sha256sum "$patch_case/Bar.qml")"
-omarchy_apply_patch "$patch_case" "$tmp/two-hunks.patch" Bar.qml >/dev/null 2>&1; rc=$?
-[[ $rc -ne 0 ]] && pass "a rejected QML hunk reports failure" || fail "a rejected QML hunk reports failure"
-check_eq "a failed patch leaves live QML unchanged" "$before" "$(sha256sum "$patch_case/Bar.qml")"
-check_eq "a failed patch leaves no temp, reject or backup files in the clone" \
-    "Bar.qml" "$(ls -A "$patch_case")"
-printf 'alpha\n2\n3\n4\nomega\n' > "$patch_case/Bar.qml"
-omarchy_apply_patch "$patch_case" "$tmp/two-hunks.patch" Bar.qml >/dev/null 2>&1; rc=$?
-check_eq "a complete QML patch succeeds" 0 "$rc"
-check_eq "both hunks reach the live file together" $'beta\n2\n3\n4\nzeta' "$(cat "$patch_case/Bar.qml")"
-check_eq "publishing QML preserves its permissions" 640 "$(stat -c %a "$patch_case/Bar.qml")"
-omarchy_patch_applied "$patch_case" "$tmp/two-hunks.patch"; rc=$?
-check_eq "the complete patch is recognized on a re-run" 0 "$rc"
-
-# Directory existence is insufficient: an unpatched bar clone falls back to
-# the stock bar. A tray-clone id left over from the old patch, including one
-# the user has since moved, is renamed to the stock tray and left in place.
-printf 'stock\n' > "$bj_home/.config/omarchy/plugins/$bj_user.bar/Bar.qml"
-python - "$bj_home/.config/omarchy/shell.json" "$bj_user" <<'PY'
-import json, sys
-p, user = sys.argv[1:]
-d = json.load(open(p)); layout = d['bar']['layout']
-for section in layout.values():
-    section[:] = [e for e in section if e.get('id') not in ('omarchy.tray', user + '.tray')]
-layout['left'].append({'id': user + '.tray'})
-with open(p, 'w') as f: json.dump(d, f)
-PY
-( HOME="$bj_home"; DRY_RUN=0; REPO_DIR="$bj_repo"
-  omarchy_bar_layout ) >/dev/null 2>&1
-python - "$bj_home/.config/omarchy/shell.json" "$bj_user" <<'PY'
-import json, sys
-p, user = sys.argv[1:]; d = json.load(open(p))
-assert 'id' not in d['bar'], d['bar'].get('id')
-assert any(e['id'] == 'omarchy.tray' for e in d['bar']['layout']['left'])
-assert all(e['id'] != user + '.tray' for items in d['bar']['layout'].values() for e in items)
-assert all(e['id'] != 'omarchy.tray' for e in d['bar']['layout']['right'])
-PY
-check_eq "unpatched bar falls back, and a moved tray clone id stays put as stock" 0 "$?"
-
 if printf '%s\n' "${real[@]}" | grep -qx smbclient; then
     pass "the package list includes the share-discovery dependency"
 else
@@ -2235,7 +2149,7 @@ git init -q "$rev_home/.config/omarchy/plugins/local.one"
 out="$( set -euo pipefail
         HOME="$rev_home"
         OMARCHY_PLUGINS_GIT=(https://example.invalid/x.git)
-        run() { :; }; omarchy_clone_and_patch() { :; }; pacman() { return 1; }
+        run() { :; }; pacman() { return 1; }
         omarchy_plugins >/dev/null 2>&1; echo survived )"
 check_eq "a plugin clone with no origin remote does not abort the run" "survived" "$out"
 

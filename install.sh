@@ -230,15 +230,6 @@ FOOT_ALPHA=0.85
 OMARCHY_CLOCK_FORMAT="ddd d MMM h:mm AP"
 OMARCHY_CLOCK_FORMAT_VERTICAL=$'h\n—\nmm\nAP'
 
-# Which monitors get a bar, by connector name (`hyprctl monitors` — DP-1,
-# HDMI-A-1). Empty means every monitor, which is stock Omarchy's behaviour. Only
-# the patched bar clone honours this; a name that matches nothing on the box
-# falls back to every monitor, so a machine with different displays still gets a
-# bar rather than none.
-OMARCHY_BAR_MONITORS=(
-    DP-1                    # the ultrawide — the other two are secondary
-)
-
 # Bar widgets added to the right section, in order, directly after the tray.
 OMARCHY_BAR_RIGHT_EXTRA=(
     pl0xuee.proton-for-omarchy  # Proton VPN panel (the plugin below)
@@ -264,12 +255,6 @@ OMARCHY_PLUGINS_RETIRED=(
 
 # Which AI agent Omarchy's menu and keybindings launch. Empty leaves it unset.
 OMARCHY_DEFAULT_AGENT=claude
-
-# sha256 of the upstream Bar.qml the island patch was generated against
-# (Omarchy 4.6.0-rc3). A mismatch doesn't stop the patch being tried — it just
-# means the warning fires first, so a bar that comes back stock after an
-# `omarchy update` has an obvious explanation in the run log.
-OMARCHY_BAR_BASELINE_SHA=c6de96efd2f7f52fe64e83c580a37b80a9f209560a3d6d0012f3c77d472986dd
 
 SKIP_UPGRADE=0
 DRY_RUN=0
@@ -621,7 +606,7 @@ Steps:
                   are needed for a working setup, so they run by default —
                   there is nothing to do by hand after this script.
   omarchy         The Omarchy desktop: shell text size, bar layout and widgets,
-                  the patched island bar, Dropbox, theme and wallpaper, Hyprland
+                  the stock bar (retiring the old island clone), Dropbox, theme and wallpaper, Hyprland
                   window rules, monitors and flat mouse acceleration. Skipped on any other
                   desktop.
 
@@ -2472,7 +2457,7 @@ configure_taskbar() {
 #
 #   ~/.config/omarchy/shell.toml    shell text size          (hot-reloaded)
 #   ~/.config/omarchy/shell.json    bar layout and widgets   (hot-reloaded)
-#   ~/.config/omarchy/plugins/      the island-bar clone, hyprmoncfg, Proton for Omarchy
+#   ~/.config/omarchy/plugins/      hyprmoncfg, Proton for Omarchy (old island-bar clone removed)
 #   Dropbox                         Omarchy's own service (omarchy-install-service-dropbox)
 #   ~/.config/hypr/                 window rules, input, monitors
 #   ~/.config/foot/foot.ini         terminal font size
@@ -2505,6 +2490,7 @@ configure_omarchy() {
     omarchy_background
     omarchy_plugins
     omarchy_bar_layout
+    omarchy_retire_bar_clone
     omarchy_dropbox
     omarchy_hypr
     omarchy_terminal_font
@@ -2723,20 +2709,7 @@ omarchy_background() {
     fi
 }
 
-# Shell plugins: the third-party ones from git, then the first-party bar, which
-# is the one we carry a patch for.
-#
-# The bar is Omarchy's own code. Editing it in place under /usr/share/omarchy
-# would last until the next `omarchy update`, so it is cloned into
-# ~/.config/omarchy/plugins/ — which is what `omarchy plugin clone` is for —
-# and the clone is patched. The clone id is always <username>.<plugin>,
-# assigned by omarchy-plugin-clone itself.
-#
-# The tray used to be cloned too, to stop a collapsed drawer holding a blank
-# tail open on the island. Omarchy 4.5 sizes that drawer to what is revealed,
-# so the stock tray already does it and a patch against the old file cannot
-# apply. The island bar came back stock on its own: Bar.qml moved, and a patch
-# that does not apply is not selected.
+# Shell plugins: the third-party ones from git, and the retired ones removed.
 omarchy_plugins() {
     local url found d origin
 
@@ -2786,45 +2759,6 @@ omarchy_plugins() {
         fi
     done
 
-    omarchy_clone_and_patch omarchy.bar  "$REPO_DIR/omarchy/patches/bar-islands.patch" \
-        "/usr/share/omarchy/shell/plugins/bar/Bar.qml" "$OMARCHY_BAR_BASELINE_SHA" \
-        "island bar"
-}
-
-# Clone one first-party plugin and apply our patch to it.
-#
-#   $1  source plugin id (omarchy.bar)
-#   $2  patch file
-#   $3  the upstream file the patch was generated against
-#   $4  that file's sha256 at the time it was generated
-#   $5  human label for the messages
-#
-# A patch that no longer applies is a warning, never a failure: Omarchy ships new
-# shell code on its own schedule, and a bar that looks stock is a far better
-# outcome than a run that dies — or, worse, a half-patched QML file that stops
-# the shell from starting at all.
-# Both vendored patches modify one QML file. Build the complete replacement
-# away from the live plugin, then publish it with a rename on the same filesystem.
-# A rejected hunk never reaches the live file, and .rej/.orig stay in staging.
-omarchy_apply_patch() {
-    local dir="$1" patch_file="$2" qml="$3" stage replacement="" status=1
-    stage="$(mktemp -d)" || return 1
-    if cp -p "$dir/$qml" "$stage/$qml" &&
-       patch -p1 --forward --batch -s -d "$stage" < "$patch_file" &&
-       replacement="$(mktemp "$dir/.$qml.XXXXXX")" &&
-       cp -p "$stage/$qml" "$replacement" &&
-       mv -f "$replacement" "$dir/$qml"; then
-        status=0
-    fi
-    [[ -z "$replacement" ]] || rm -f -- "$replacement"
-    rm -rf -- "$stage"
-    return "$status"
-}
-
-omarchy_patch_applied() {
-    local dir="$1" patch_file="$2"
-    [[ -d "$dir" && -r "$patch_file" ]] && have patch &&
-        patch -p1 -R --dry-run -f -s -d "$dir" < "$patch_file" >/dev/null 2>&1
 }
 
 # Dropbox through Omarchy's own installer: its native packages from the Omarchy
@@ -2869,73 +2803,13 @@ omarchy_dropbox() {
     return 0
 }
 
-omarchy_clone_and_patch() {
-    local source_id="$1" patch_file="$2" upstream="$3" baseline_sha="$4" label="$5"
-    local clone_id="${USER:-$(id -un)}.${source_id#omarchy.}"
-    local dir="$HOME/.config/omarchy/plugins/$clone_id"
-
-    if [[ ! -f "$patch_file" ]]; then
-        warn "$patch_file is missing — skipping the $label patch"
-        return 0
-    fi
-
-    # patch rides in with base-devel, which the packages step installs, so this
-    # only fires on a --only omarchy run against a box that never had one.
-    if ! have patch; then
-        warn "the 'patch' command isn't installed — skipping the $label patch"
-        report "Omarchy plugins" "SKIPPED $label (no patch command)"
-        return 0
-    fi
-
-    if [[ ! -d "$dir" ]]; then
-        if ! run omarchy plugin clone "$source_id"; then
-            warn "couldn't clone $source_id — skipping the $label patch"
-            return 0
-        fi
-        OMARCHY_SHELL_DIRTY=1
-    fi
-
-    # -R --dry-run succeeds when the patch is ALREADY in the file: that is the
-    # idempotence check. Without it a second run would fail noisily, or apply the
-    # hunks twice with enough fuzz to do real damage. It reads and writes
-    # nothing, so it runs before the dry-run branch — a dry run that claims it
-    # would patch an already-patched file is a dry run telling you the wrong
-    # thing about the machine.
-    if omarchy_patch_applied "$dir" "$patch_file"; then
-        skip "$clone_id already carries the $label patch"
-        report "Omarchy plugins" "$clone_id already patched ($label)"
-        return 0
-    fi
-
-    # Nothing left to patch on a dry run: on a fresh box the clone above never
-    # happened, so there is no file here to test the hunks against.
-    if [[ $DRY_RUN -eq 1 ]]; then
-        run "patch -p1 -d $dir < $patch_file   # $label"
-        report "Omarchy plugins" "would patch $clone_id ($label)"
-        return 0
-    fi
-
-    # Warn, then try anyway. The patch is context-based, so it often still
-    # applies to a changed file — and when it doesn't, the failure below says so.
-    if [[ -n "$baseline_sha" && -r "$upstream" ]]; then
-        local now; now="$(sha256sum "$upstream" | awk '{print $1}')"
-        if [[ "$now" != "$baseline_sha" ]]; then
-            warn "$(basename "$upstream") has changed since the $label patch was made — trying it anyway"
-        fi
-    fi
-
-    if omarchy_apply_patch "$dir" "$patch_file" "${upstream##*/}" >/dev/null 2>&1; then
-        OMARCHY_SHELL_DIRTY=1
-        ok "$clone_id patched ($label)"
-        report "Omarchy plugins" "$clone_id patched ($label)"
-    else
-        warn "the $label patch didn't apply to $clone_id — existing files were preserved; the layout will use stock $source_id"
-        report "Omarchy plugins" "$label patch FAILED (clone not selected)"
-    fi
-}
-
-# Bar layout: which widgets sit where, and the island-bar clone taking over
-# from the first-party bar. The tray stays Omarchy's own.
+# Bar layout: which widgets sit where, on Omarchy's own bar and tray.
+#
+# Earlier runs selected a patched clone of the bar (<user>.bar) for an island
+# look and a bar on one monitor only. Omarchy 4.6 gives a replacement bar's
+# widgets no first-party services, so the agents panel inside it can't see
+# local models. The layout now points back at the stock bar (on every
+# monitor), and omarchy_retire_bar_clone removes the clone.
 #
 # shell.json is a plain JSON file the shell watches, so this applies live. It is
 # edited rather than overwritten — the layout is something you also change by
@@ -2944,7 +2818,7 @@ omarchy_clone_and_patch() {
 omarchy_bar_layout() {
     local conf="$HOME/.config/omarchy/shell.json"
     local stock="/usr/share/omarchy/config/omarchy/shell.json"
-    local bar_id="${USER:-$(id -un)}.bar"
+    local bar_clone_id="${USER:-$(id -un)}.bar"
     local tray_clone_id="${USER:-$(id -un)}.tray"
 
     if [[ ! -f "$conf" ]]; then
@@ -2960,26 +2834,18 @@ omarchy_bar_layout() {
     fi
 
     if [[ $DRY_RUN -eq 1 ]]; then
-        run "set bar.id=$bar_id, clock format, extra widgets in $conf"
+        run "use the stock bar, clock format, extra widgets in $conf"
         report "Omarchy bar" "would set the bar layout"
         return 0
     fi
 
-    # A clone command enables its result before we patch it. Validate the whole
-    # patch before keeping that selection, including on subsequent runs.
-    local bar_clone_id="$bar_id"
-    omarchy_patch_applied "$HOME/.config/omarchy/plugins/$bar_id" \
-        "$REPO_DIR/omarchy/patches/bar-islands.patch" || bar_id=""
-
     local before after
     before="$(cat "$conf")"
 
-    BAR_ID="$bar_id" \
     BAR_CLONE_ID="$bar_clone_id" TRAY_CLONE_ID="$tray_clone_id" \
     CLOCK_FORMAT="$OMARCHY_CLOCK_FORMAT" CLOCK_VERTICAL="$OMARCHY_CLOCK_FORMAT_VERTICAL" \
     EXTRA_RIGHT="$(IFS=,; printf '%s' "${OMARCHY_BAR_RIGHT_EXTRA[*]}")" \
     RETIRED="$(IFS=,; printf '%s' "${OMARCHY_PLUGINS_RETIRED[*]}")" \
-    BAR_MONITORS="$(IFS=,; printf '%s' "${OMARCHY_BAR_MONITORS[*]}")" \
     python - "$conf" <<'PY' || { warn "couldn't update $conf (is it valid JSON?) — bar layout left alone"; report "Omarchy bar" "FAILED (couldn't edit shell.json)"; return 0; }
 import json, os, sys
 
@@ -2995,13 +2861,12 @@ layout = bar.setdefault("layout", {})
 right = layout.setdefault("right", [])
 center = layout.setdefault("center", [])
 
-bar_id = os.environ["BAR_ID"]
-
-# Fall back only from clones managed by this script; preserve other custom IDs.
-if bar_id:
-    bar["id"] = bar_id
-elif bar.get("id") == os.environ["BAR_CLONE_ID"]:
+# Back to the stock bar from the island clone earlier runs selected. Any other
+# custom bar id is the user's and stays. bar.monitors was read only by that
+# clone; the stock bar puts one on every screen.
+if bar.get("id") == os.environ["BAR_CLONE_ID"]:
     bar.pop("id", None)
+    bar.pop("monitors", None)
 
 # Omarchy 4.5's tray already collapses. A previous run may still point the
 # slot at this script's tray clone; put that one back on the stock widget.
@@ -3036,12 +2901,6 @@ if extras:
     at = next((i for i, e in enumerate(right) if e.get("id") in tray_names), -1)
     right[at + 1:at + 1] = [{"id": w} for w in extras]
 
-# Which monitors carry a bar. Read by the patched bar clone; stock Omarchy has
-# no such key and puts one on every screen.
-monitors = [m for m in os.environ["BAR_MONITORS"].split(",") if m]
-if monitors:
-    bar["monitors"] = monitors
-
 # Clock formats. Qt date-format strings, and the widget re-renders on save.
 for entry in center:
     if entry.get("id") == "omarchy.clock":
@@ -3064,8 +2923,36 @@ PY
         report "Omarchy bar" "layout already set"
     else
         OMARCHY_SHELL_DIRTY=1
-        ok "bar layout set (${bar_id:-stock bar}, clock, ${#OMARCHY_BAR_RIGHT_EXTRA[@]} extra widget(s))"
+        ok "bar layout set (stock bar, clock, ${#OMARCHY_BAR_RIGHT_EXTRA[@]} extra widget(s))"
         report "Omarchy bar" "layout, clock format, ${#OMARCHY_BAR_RIGHT_EXTRA[@]} extra widget(s)"
+    fi
+}
+
+# Remove the island-bar clone (<user>.bar) earlier runs made, once the layout
+# no longer selects it. Only the clone under that exact id is touched: this
+# script is what created it.
+omarchy_retire_bar_clone() {
+    local id="${USER:-$(id -un)}.bar"
+    local dir="$HOME/.config/omarchy/plugins/$id"
+    local conf="$HOME/.config/omarchy/shell.json"
+    [[ -e "$dir" || -L "$dir" ]] || return 0
+
+    # The layout step points the bar back at stock first. If that failed, the
+    # clone is still selected and removing it would leave the shell without
+    # the bar it asks for, so keep it.
+    if [[ $DRY_RUN -eq 0 && -f "$conf" ]] &&
+       python -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("bar",{}).get("id")==sys.argv[2] else 1)' \
+           "$conf" "$id" 2>/dev/null; then
+        warn "shell.json still selects $id — keeping the clone"
+        return 0
+    fi
+
+    if run omarchy plugin remove "$id" --yes; then
+        ok "removed the old island-bar clone $id"
+        report "Omarchy plugins" "removed $id (back on the stock bar)"
+        OMARCHY_SHELL_DIRTY=1
+    else
+        warn "couldn't remove $id — remove it with: omarchy plugin remove $id --yes"
     fi
 }
 

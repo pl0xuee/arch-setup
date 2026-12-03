@@ -92,8 +92,7 @@ by piece. What it sets:
 |---|---|
 | **Shell text size** | `[font] base-size` in `~/.config/omarchy/shell.toml` — 16px against Omarchy's 12, and the bar's height scales from it. Written directly rather than through `omarchy display text size`, which would drag GTK's text scaling and every terminal font along with it. |
 | **Bar layout** | Clock format, plus Proton for Omarchy, Dropbox and hyprmoncfg in the right section. `shell.json` is edited, never overwritten, so widgets you drag around the bar afterwards survive a re-run. |
-| **One bar, one monitor** | Stock Omarchy puts a bar on every screen — `Variants { model: Quickshell.screens }`, with no option to narrow it. The patched clone reads `bar.monitors` from shell.json, so the bar lands on the ultrawide alone. A name that matches nothing falls back to every screen, so a box with different displays gets a bar rather than none. |
-| **Island bar** | `omarchy.bar` cloned to `<user>.bar` and patched: the panel surface goes transparent and each of the three sections paints its own rounded slab, so the bar reads as three islands instead of one edge-to-edge strip. |
+| **Bar** | Omarchy's stock bar, on every monitor. Earlier runs used a patched clone (`<user>.bar`) for an island look and a bar on one monitor only; Omarchy 4.6 gives a replacement bar's widgets no first-party services, so the agents panel inside it lost local models. A re-run points `shell.json` back at the stock bar and removes the clone. |
 | **Tray drawer** | Stock. Omarchy 4.5's tray already sizes its collapsed drawer to what is revealed; a `<user>.tray` clone from an earlier run is pointed back at `omarchy.tray` in the layout. |
 | **Theme and wallpaper** | The `nebula` theme — vendored in `omarchy/themes/nebula/`, not one of Omarchy's — installed into `~/.config/omarchy/themes/` and then applied, with its wallpaper selected. Its palette is sampled off that wallpaper, and it carries its own `hyprland.lua`, so windows get 14px rounded corners and a cyan-to-coral gradient border. Any wallpapers in `omarchy/backgrounds/<theme>/` are installed alongside. |
 | **Hyprland** | Window rules (Steam tiles, StreamHub stays opaque), background blur so the transparent terminal reads over a busy wallpaper — Omarchy ships blur off — the session PATH fix that keeps `~/.local/bin` ahead of `/usr/bin`, flat mouse acceleration, and this machine's monitor layout. |
@@ -109,27 +108,11 @@ Your own `~/.config/hypr/*.lua` are never rewritten. The window rules live in a
 file this repo owns (`hypr/arch-setup.lua`), and hyprland.lua gets one `dofile`
 line pointing at it, added only if it isn't already there.
 
-### Patching Omarchy's own code
+### Omarchy's own code
 
-The bar is Omarchy's, and `/usr/share/omarchy` is overwritten by
-`omarchy update`. So it is cloned into `~/.config/omarchy/plugins/` — what
-`omarchy plugin clone` is for — and the clone is patched with the diffs in
-`omarchy/patches/`.
-
-A patch is applied to a temporary copy and published only after every hunk
-succeeds. A patch that no longer applies is a **warning, never a failure**: Omarchy ships
-new shell code on its own schedule, and a bar that comes back stock is a far
-better outcome than a run that dies, or a half-patched QML file that stops the
-shell from starting at all. The sha256 of each upstream file the patches were
-made against is recorded in `install.sh`, so drift says so in the run log, and
-`./tests/run.sh` checks the patches still apply to the installed Omarchy — which
-is the earlier warning.
-
-The patches target Omarchy 4.0.3-1. That version includes the upstream fix for
-cloned bar loading, so the island patch preserves its property defaults and
-registry initialization. The obsolete loading workaround was removed because
-it rejected the updated bar and prevented the islands and monitor filter from
-being enabled.
+Nothing under `/usr/share/omarchy` is touched, and no Omarchy plugin is cloned
+or patched: `omarchy update` owns that code, and a cloned bar runs with fewer
+privileges than the built-in one.
 
 ## Network shares
 
@@ -187,7 +170,6 @@ does not remove unrelated entries. Delete `smb.conf` to be asked again.
 | `packages/pacman-omarchy.txt` | packages only worth having on Omarchy |
 | `packages/taskbar.txt` | pinned launchers, in order (KDE only) |
 | `packages/brave-extensions.txt` | extensions to auto-install |
-| `omarchy/patches/` | diff applied to the cloned Omarchy bar plugin |
 | `omarchy/hypr/` | window rules, input and monitor layout, installed into `~/.config/hypr/` |
 | `omarchy/themes/<theme>/` | custom themes installed into `~/.config/omarchy/themes/`, applied by name |
 | `omarchy/backgrounds/<theme>/` | extra wallpapers installed into that theme's user folder |
