@@ -21,11 +21,6 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$REPO_DIR/packages"
 
-# Where AgentTileCLI gets cloned. It has a built-in "check for updates" that
-# pulls and rebuilds from its own clone, so this must be a permanent path you
-# don't mind keeping — not a temp dir.
-PROJECTS_DIR="${PROJECTS_DIR:-$HOME/Documents/Projects}"
-
 # StreamHub self-updates by overwriting its own AppImage in place, so it has to
 # live somewhere your user can write. Anywhere root-owned (/opt, /usr/local/bin)
 # would break that.
@@ -34,7 +29,6 @@ APPS_DIR="$HOME/.local/share/applications"
 STREAMHUB_DIR="$HOME/.local/share/streamhub"
 STREAMHUB_APPIMAGE="$BIN_DIR/StreamHub.AppImage"   # unversioned name is deliberate; see StreamHub's README
 STREAMHUB_REPO="pl0xuee/StreamHub"
-AGENTTILE_REPO="https://github.com/pl0xuee/agenttilecli.git"
 
 # ConsoleVault is a Tauri app with the updater turned on, so like StreamHub it
 # replaces its own AppImage in place — same reason it lives under ~/.local/bin.
@@ -313,10 +307,10 @@ OMARCHY_PLUGINS_RETIRED=(
 OMARCHY_DEFAULT_AGENT=claude
 
 # sha256 of the upstream Bar.qml the island patch was generated against
-# (Omarchy 4.5.0-3). A mismatch doesn't stop the patch being tried — it just
+# (Omarchy 4.6.0-rc3). A mismatch doesn't stop the patch being tried — it just
 # means the warning fires first, so a bar that comes back stock after an
 # `omarchy update` has an obvious explanation in the run log.
-OMARCHY_BAR_BASELINE_SHA=865998cec3114a395e130e1ff16f92486c3fad8da59400035b95c11522c2b235
+OMARCHY_BAR_BASELINE_SHA=c6de96efd2f7f52fe64e83c580a37b80a9f209560a3d6d0012f3c77d472986dd
 
 SKIP_UPGRADE=0
 DRY_RUN=0
@@ -341,7 +335,7 @@ else
     BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; RESET=""
 fi
 STEP_N=0
-STEP_TOTAL=14    # preflight + 13 steps; recalculated below if --only is used
+STEP_TOTAL=13    # preflight + 12 steps; recalculated below if --only is used
 
 step() {
     STEP_N=$((STEP_N + 1))
@@ -657,7 +651,7 @@ Usage: ./install.sh [options]
 Options:
   --dry-run       Print every command that would run, change nothing
   --only STEP     Run one step only:
-                    packages | agenttilecli | streamhub | consolevault
+                    packages | streamhub | consolevault
                     discripper | griddown | gammagui | lorerim | wotlk
                     musicai | kvistcode | config | omarchy
   --skip-upgrade  Don't run 'pacman -Syu' first (not recommended — see below)
@@ -689,10 +683,6 @@ Notes:
   isn't optional busywork: installing a new package against a stale package
   database is a partial upgrade, and partial upgrades break things. Skip it
   only if you just upgraded.
-
-Env:
-  PROJECTS_DIR    Where to clone AgentTileCLI
-                  (default: ~/Documents/Projects)
 EOF
 }
 
@@ -702,7 +692,7 @@ while [[ $# -gt 0 ]]; do
         # Guard the arg count first: `shift 2` with only one argument left
         # returns non-zero, and set -e would then exit silently — no usage, no
         # error, nothing. `./install.sh --only` would just print nothing and fail.
-        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | agenttilecli | streamhub | consolevault | discripper | griddown | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
+        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | streamhub | consolevault | discripper | griddown | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
                         ONLY="$2"; shift 2 ;;
         --skip-upgrade) SKIP_UPGRADE=1; shift ;;
         # Same arg-count guard as --only, for the same reason: `shift 2` with
@@ -717,8 +707,8 @@ done
 
 if [[ -n "$ONLY" ]]; then
     case "$ONLY" in
-        packages|agenttilecli|streamhub|consolevault|discripper|griddown|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
-        *) die "--only takes: packages | agenttilecli | streamhub | consolevault | discripper | griddown | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
+        packages|streamhub|consolevault|discripper|griddown|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
+        *) die "--only takes: packages | streamhub | consolevault | discripper | griddown | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
     esac
 fi
 if [[ -n "$DESKTOP_FORCED" ]]; then
@@ -949,58 +939,6 @@ install_packages() {
     return 0
 }
 
-# ── 2. AgentTileCLI (build from source) ───────────────────────────────────────
-# Rust + GTK4/VTE4. Its own install.sh builds the release binary and drops a
-# .desktop file + icon into ~/.local. We clone to a permanent path because the
-# app's "check for updates" pulls and rebuilds from this same clone.
-install_agenttilecli() {
-    step "AgentTileCLI"
-
-    ensure_claude_cli
-    ensure_codex_cli
-
-    local dir="$PROJECTS_DIR/agenttilecli"
-    run mkdir -p "$PROJECTS_DIR"
-
-    if [[ -d "$dir/.git" ]]; then
-        info "Clone exists — pulling latest..."
-        # Fast-forward only. Local commits, a dev branch or uncommitted work
-        # make this refuse rather than clobber anything.
-        if ! run git -C "$dir" pull --ff-only; then
-            warn "couldn't fast-forward $dir (local changes or a dev branch?) — building what's already there"
-        fi
-    else
-        info "Cloning into $dir..."
-        run git clone "$AGENTTILE_REPO" "$dir"
-    fi
-
-    info "Building (cargo release build — takes a few minutes)..."
-    # Its install.sh checks for cargo/gtk4/vte4 itself and reports what's missing.
-    #
-    # stdin from /dev/null on purpose. That script offers to install the `claude`
-    # CLI when it's absent, and only prompts if stdin is a terminal — so it sails
-    # through a piped/SSH run but BLOCKS FOREVER when a human runs this from a
-    # real shell, which is the normal case. ensure_claude_cli above means the
-    # prompt shouldn't fire at all; </dev/null guarantees that neither it nor any
-    # prompt it grows later can ever hang an unattended install.
-    if [[ $DRY_RUN -eq 1 ]]; then
-        run "(cd $dir && ./install.sh)"
-    elif ! ( cd "$dir" && ./install.sh < /dev/null ); then
-        # A failed build is this tool's problem, not the run's: the steps after
-        # it don't depend on it, so warn and carry on rather than let set -e end
-        # everything here.
-        warn "AgentTileCLI build failed — see the output above"
-        report "AgentTileCLI" "FAILED (build)"
-        return 0
-    fi
-    ok "AgentTileCLI installed to $BIN_DIR/agenttilecli"
-
-    local commit="unknown"
-    [[ $DRY_RUN -eq 0 ]] && commit="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-    report "AgentTileCLI" "built from source ($commit) → $BIN_DIR/agenttilecli"
-    report "" "clone kept at $dir (its updater rebuilds from here)"
-}
-
 # Find the applet id declaring a given plugin inside a containment.
 #
 # Uses index() rather than a regex: the group headers are full of [ ] and awk -v
@@ -1109,16 +1047,15 @@ tray_hide_items() {
     return 0
 }
 
-# AgentTileCLI launches `claude` in every pane, so without it the app opens to a
-# grid of "command not found". Install it up front rather than letting
-# AgentTileCLI's own installer stop and ask.
+# Kvistcode runs the claude CLI in its agent panes, and Omarchy's default agent
+# (OMARCHY_DEFAULT_AGENT) is claude, so install it alongside Kvistcode.
 ensure_claude_cli() {
     if have claude; then
         skip "claude CLI already installed"
         return
     fi
 
-    info "Installing the claude CLI (AgentTileCLI runs it in every pane)..."
+    info "Installing the claude CLI..."
     if [[ $DRY_RUN -eq 1 ]]; then
         run "curl -fsSL https://claude.ai/install.sh | bash"
         return
@@ -1126,18 +1063,16 @@ ensure_claude_cli() {
 
     if curl -fsSL https://claude.ai/install.sh | bash; then
         # It installs to ~/.local/bin, which isn't on PATH yet this early in the
-        # run — export it so the AgentTileCLI installer's own `have claude` check
-        # finds it and stays quiet.
+        # run — export it so the remaining steps can find it.
         export PATH="$BIN_DIR:$PATH"
         ok "claude CLI installed"
     else
-        warn "claude CLI install failed — AgentTileCLI's panes won't work until you run:"
+        warn "claude CLI install failed — install it later with:"
         warn "    curl -fsSL https://claude.ai/install.sh | bash"
     fi
 }
 
-# Keep Codex available alongside Claude.  It is not required to build
-# AgentTileCLI, but it is part of the developer-tool setup this script provides.
+# Keep Codex available alongside Claude: Kvistcode runs it in its panes too.
 ensure_codex_cli() {
     if have codex; then
         skip "Codex CLI already installed"
@@ -1527,7 +1462,7 @@ install_gammagui()     { install_appimage gammagui; }
 install_lorerim()      { install_appimage lorerim; }
 install_wotlk()        { install_appimage wotlk; }
 install_musicai()      { install_appimage musicai; }
-install_kvistcode()    { install_appimage kvistcode && retire_armada; }
+install_kvistcode()    { ensure_claude_cli; ensure_codex_cli; install_appimage kvistcode && retire_armada; }
 
 # Remove what an earlier run installed as Armada, now that Kvistcode replaces it.
 # Only once Kvistcode is actually there, so a failed install never leaves
@@ -2066,8 +2001,8 @@ configure_system() {
         report "Services" "lactd FAILED to start (no AMD GPU?)"
     fi
 
-    # A fresh CachyOS doesn't have ~/.local/bin on PATH, and both custom apps
-    # install their binaries there — so without this, 'agenttilecli' isn't a
+    # A fresh CachyOS doesn't have ~/.local/bin on PATH, and the custom apps
+    # and CLIs install their binaries there — so without this, 'claude' isn't a
     # command, which looks like the install silently failed.
     ensure_path
 
@@ -3593,7 +3528,7 @@ ensure_path() {
     # ensure_claude_cli exports BIN_DIR onto this process's PATH earlier in the
     # run, so by the time we get here $PATH always contains it — and an early
     # return on that basis would skip persisting anything at all. The script would
-    # report "already on PATH", and at the user's next login `agenttilecli` would
+    # report "already on PATH", and at the user's next login `claude` would
     # not be a command. Check what's written to disk, not what's in this shell.
     local done_any=0 shells=() already=()
 
@@ -3671,7 +3606,6 @@ main() {
 
     preflight
     wanted packages     && install_packages
-    wanted agenttilecli && install_agenttilecli
     wanted streamhub    && install_streamhub
     wanted consolevault && install_consolevault
     wanted discripper   && install_discripper
@@ -3715,7 +3649,6 @@ main() {
     fi
 
     printf '\n%s  Run them%s\n' "$BOLD" "$RESET"
-    printf '    %sagenttilecli%s          tiling terminal for AI CLI sessions\n' "$BOLD" "$RESET"
     printf '    %sStreamHub.AppImage%s    Netflix / Prime / Disney+ in one app\n' "$BOLD" "$RESET"
     printf '    %sConsoleVault.AppImage%s ROM-collection launcher (SNES → PS3)\n' "$BOLD" "$RESET"
     printf '    %sDiscRipper.AppImage%s   auto-rip DVDs/Blu-rays to H.265 (Plex/Jellyfin)\n' "$BOLD" "$RESET"

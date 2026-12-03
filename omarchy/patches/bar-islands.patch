@@ -1,6 +1,6 @@
 --- a/Bar.qml
 +++ b/Bar.qml
-@@ -715,6 +715,15 @@
+@@ -756,6 +756,15 @@
    readonly property bool vertical: position === "left" || position === "right"
    readonly property int barSize: vertical ? Style.bar.sizeVertical : Style.bar.sizeHorizontal
  
@@ -16,7 +16,7 @@
    // Display cutouts (a camera notch) the platform's own package describes in
    // the fixed platform root, which no environment variable moves. Most machines
    // have none. It is read as the shell starts (blockLoading), so a bar surface
-@@ -1669,8 +1678,29 @@
+@@ -1831,8 +1840,29 @@
      }
    }
  
@@ -46,8 +46,17 @@
 +    model: root.barScreens
  
      delegate: Component {
+       BarMistPanel {
+@@ -1854,7 +1884,7 @@
+ 
+   Variants {
+     id: panels
+-    model: Quickshell.screens
++    model: root.barScreens
+ 
+     delegate: Component {
        BarPanel {
-@@ -1682,7 +1712,7 @@
+@@ -1866,7 +1896,7 @@
    }
  
    Variants {
@@ -56,7 +65,7 @@
  
      delegate: Component {
        DragGhostPanel {
-@@ -1695,7 +1725,7 @@
+@@ -1879,7 +1909,7 @@
    }
  
    Variants {
@@ -65,7 +74,7 @@
  
      delegate: Component {
        BarMoveGhostPanel {
-@@ -1833,11 +1863,6 @@
+@@ -2167,11 +2197,6 @@
        width: root.vertical ? barWindow.thickness : parent.width
        height: root.vertical ? parent.height : barWindow.thickness
  
@@ -74,10 +83,10 @@
 -        color: root.transparent ? "transparent" : (root.glassy ? root.glassBackground : root.background)
 -      }
 -
-       Loader {
-         anchors.fill: parent
-         sourceComponent: root.vertical ? verticalBar : horizontalBar
-@@ -1946,20 +1971,31 @@
+       // Fills a clear or glassy bar with the theme background while the Quake
+       // console is down, along the same blend as the text (consoleBlend), so
+       // the bar settles as the panel lands and clears as it retracts.
+@@ -2280,20 +2305,31 @@
            drawn: !barWindow.centerBesideRight
          }
  
@@ -111,7 +120,7 @@
            anchors.verticalCenter: parent.verticalCenter
          }
  
-@@ -1995,19 +2031,31 @@
+@@ -2329,19 +2365,31 @@
            pool: verticalPool
          }
  
@@ -145,7 +154,7 @@
            anchors.horizontalCenter: parent.horizontalCenter
          }
        }
-@@ -2265,6 +2313,25 @@
+@@ -2599,6 +2647,25 @@
      }
    }
  
@@ -171,9 +180,9 @@
    component LeftModules: ModuleList {
      keys: root.layoutWidgets.sections.left
      region: "left"
-@@ -2333,6 +2400,13 @@
-       function onCenterSectionRevealHeldChanged() { sections.syncPeekEdge() }
-     }
+@@ -2650,6 +2717,13 @@
+     implicitWidth: root.vertical ? root.barSize : beginList.width + centerBox.width + endList.width
+     implicitHeight: root.vertical ? beginList.height + centerBox.height + endList.height : root.barSize
  
 +    IslandSurface {
 +      contentPos: root.vertical ? beginList.y : beginList.x

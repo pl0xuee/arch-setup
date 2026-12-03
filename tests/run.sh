@@ -194,18 +194,20 @@ else
 fi
 
 
-# AgentTileCLI's own install.sh preflights every one of these with pkg-config
-# (rust as cargo) and refuses to build without them. None can be assumed on a
-# bare box: gtksourceview5 is required by nothing else in the list, and
-# libadwaita only rides in as a dependency of lact — one lact update away from
-# not arriving at all.
-for p in rust pkgconf gtk4 vte4 libadwaita gtksourceview5; do
+# AgentTileCLI was dropped from the setup, and its build-only dependencies with
+# it. Nothing else in the list needs them, so they must not creep back in.
+for p in rust gtk4 vte4 libadwaita gtksourceview5; do
     if printf '%s\n' "${real[@]}" | grep -qx "$p"; then
-        pass "pacman.txt installs $p (AgentTileCLI)"
+        fail "pacman.txt no longer installs $p" "it was only there for AgentTileCLI"
     else
-        fail "pacman.txt installs $p (AgentTileCLI)" "AgentTileCLI's build preflight refuses without it"
+        pass "pacman.txt no longer installs $p"
     fi
 done
+if grep -qi agenttile "$SCRIPT" "$REPO_ROOT/packages/"*.txt; then
+    fail "AgentTileCLI is gone from the script and package lists" "$(grep -il agenttile "$SCRIPT" "$REPO_ROOT/packages/"*.txt | tr '\n' ' ')"
+else
+    pass "AgentTileCLI is gone from the script and package lists"
+fi
 
 # Music AI Player's importer shells out to whatever is on PATH — it doesn't
 # bundle either of these. Without them the app starts and plays fine and the
@@ -565,7 +567,7 @@ fi
 group "Taskbar launcher list"
 
 mapfile -t tb < <(read_list "$REPO_ROOT/packages/taskbar.txt")
-check_eq "taskbar.txt parses to 15 launchers" "15" "${#tb[@]}"
+check_eq "taskbar.txt parses to 14 launchers" "14" "${#tb[@]}"
 
 # Every entry must be a .desktop name — 'applications:' prefixes or bare app
 # names silently produce a dead tile rather than an error.
@@ -582,7 +584,7 @@ fi
 # The order IS the feature — assert it, so a careless edit that reshuffles the
 # list gets caught rather than silently rearranging the taskbar.
 check_eq "launchers are in the intended order" \
-    "brave-origin.desktop vesktop.desktop steam.desktop org.keepassxc.KeePassXC.desktop org.kde.dolphin.desktop dev.agenttilecli.AgentTileCli.desktop com.streamhub.app.desktop com.consolevault.app.desktop com.discripper.app.desktop com.griddown.app.desktop com.stalkergamma.gui.desktop com.lorerim.autoinstall.desktop com.wowwotlk.autoinstall.desktop music-ai-player.desktop kvistcode.desktop" \
+    "brave-origin.desktop vesktop.desktop steam.desktop org.keepassxc.KeePassXC.desktop org.kde.dolphin.desktop com.streamhub.app.desktop com.consolevault.app.desktop com.discripper.app.desktop com.griddown.app.desktop com.stalkergamma.gui.desktop com.lorerim.autoinstall.desktop com.wowwotlk.autoinstall.desktop music-ai-player.desktop kvistcode.desktop" \
     "${tb[*]}"
 
 # ── KDE power settings ────────────────────────────────────────────────────────
@@ -626,29 +628,13 @@ fi
 # ── nothing may block on stdin ────────────────────────────────────────────────
 group "No step can hang waiting for input"
 
-# AgentTileCLI's own install.sh prompts to install the `claude` CLI, but ONLY
-# when stdin is a tty — so it passes silently over SSH and hangs forever when a
-# human runs this from a real terminal. Every sub-script we shell out to must
-# have stdin closed.
-#
-# Scoped to the function, not the whole script, so an identical invocation in
-# some other step can never vouch for this one.
-if awk '/^install_agenttilecli\(\)/,/^}/' "$SCRIPT" | grep -qF './install.sh < /dev/null'; then
-    pass "AgentTileCLI's installer is run with stdin closed"
+# Kvistcode runs Claude and Codex in its panes, so its step prepares both CLIs.
+if awk '/^install_kvistcode\(\)/' "$SCRIPT" | grep -qF 'ensure_claude_cli' &&
+   awk '/^install_kvistcode\(\)/' "$SCRIPT" | grep -qF 'ensure_codex_cli'; then
+    pass "Kvistcode setup ensures the Claude and Codex CLIs"
 else
-    fail "AgentTileCLI's installer is run with stdin closed" \
-         "it can prompt for the claude CLI and block a real terminal run"
-fi
-
-# Both developer CLIs are prepared before the AgentTileCLI build. Codex follows
-# the same idempotent, official-installer shape as Claude, while intentionally
-# remaining part of this existing step rather than becoming a separate --only
-# target.
-if awk '/^install_agenttilecli\(\)/,/^}/' "$SCRIPT" | grep -qF 'ensure_codex_cli'; then
-    pass "AgentTileCLI setup also ensures the Codex CLI"
-else
-    fail "AgentTileCLI setup also ensures the Codex CLI" \
-         "install_agenttilecli never calls ensure_codex_cli"
+    fail "Kvistcode setup ensures the Claude and Codex CLIs" \
+         "install_kvistcode never calls ensure_claude_cli / ensure_codex_cli"
 fi
 if awk '/^ensure_codex_cli\(\)/,/^}/' "$SCRIPT" | grep -qF 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'; then
     pass "Codex uses the official standalone installer"
@@ -2010,7 +1996,7 @@ before="$(find "$fake_home" | sort)"
 # prefixes are visible to later expansions, so `HOME=... GH_TOKEN="$(github_token)"`
 # would look the token up under the fake HOME and find nothing.
 gh_tok="$(github_token)"
-out="$(HOME="$fake_home" PROJECTS_DIR="$fake_home/Projects" GH_TOKEN="$gh_tok" \
+out="$(HOME="$fake_home" GH_TOKEN="$gh_tok" \
        bash "$SCRIPT" --dry-run 2>&1)"; rc=$?
 after="$(find "$fake_home" | sort)"
 
@@ -2018,7 +2004,6 @@ check_eq "--dry-run exits 0" "0" "$rc"
 check_eq "--dry-run creates no files in HOME" "$before" "$after"
 check_contains "--dry-run announces itself" "DRY RUN" "$out"
 check_contains "--dry-run would install packages" "[dry-run] sudo pacman -S --needed" "$out"
-check_contains "--dry-run would clone AgentTileCLI" "[dry-run] git clone" "$out"
 check_contains "--dry-run never invokes sudo" "no sudo needed" "$out"
 
 # A dry run must not leave a half-downloaded AppImage anywhere.
