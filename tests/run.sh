@@ -567,7 +567,7 @@ fi
 group "Taskbar launcher list"
 
 mapfile -t tb < <(read_list "$REPO_ROOT/packages/taskbar.txt")
-check_eq "taskbar.txt parses to 14 launchers" "14" "${#tb[@]}"
+check_eq "taskbar.txt parses to 11 launchers" "11" "${#tb[@]}"
 
 # Every entry must be a .desktop name — 'applications:' prefixes or bare app
 # names silently produce a dead tile rather than an error.
@@ -584,7 +584,7 @@ fi
 # The order IS the feature — assert it, so a careless edit that reshuffles the
 # list gets caught rather than silently rearranging the taskbar.
 check_eq "launchers are in the intended order" \
-    "brave-origin.desktop vesktop.desktop steam.desktop org.keepassxc.KeePassXC.desktop org.kde.dolphin.desktop com.streamhub.app.desktop com.consolevault.app.desktop com.discripper.app.desktop com.griddown.app.desktop com.stalkergamma.gui.desktop com.lorerim.autoinstall.desktop com.wowwotlk.autoinstall.desktop music-ai-player.desktop kvistcode.desktop" \
+    "brave-origin.desktop vesktop.desktop steam.desktop org.keepassxc.KeePassXC.desktop org.kde.dolphin.desktop com.streamhub.app.desktop com.stalkergamma.gui.desktop com.lorerim.autoinstall.desktop com.wowwotlk.autoinstall.desktop music-ai-player.desktop kvistcode.desktop" \
     "${tb[*]}"
 
 # ── KDE power settings ────────────────────────────────────────────────────────
@@ -898,11 +898,11 @@ else
 fi
 
 # ── prebuilt AppImages ────────────────────────────────────────────────────────
-# Nine apps share install_appimage(), so they are tested through it: a stubbed
+# Six apps share install_appimage(), so they are tested through it: a stubbed
 # release and download are pushed through the real install path (under the real
 # `set -euo pipefail`), and the verifiers are run against fixtures, rather than
 # grepping the source for the text of each app's own function.
-APPIMAGE_KEYS=(streamhub consolevault discripper griddown gammagui lorerim wotlk musicai kvistcode)
+APPIMAGE_KEYS=(streamhub gammagui lorerim wotlk musicai kvistcode)
 
 # Stand-in for curl. Serves FAKE_BODY[<url suffix>] (the longest matching suffix
 # wins; the empty suffix is the default), writes to -o's target or stdout, logs
@@ -934,9 +934,6 @@ fake_curl() {
 # instead. The decoys are listed FIRST, so `head -1` picking the wrong one shows.
 declare -A AI_ASSET=(
     [streamhub]="StreamHub.AppImage"
-    [consolevault]="ConsoleVault_1.0.0_amd64.AppImage"
-    [discripper]="DiscRipper.AppImage"
-    [griddown]="GridDown_1.0.0_amd64.AppImage"
     [gammagui]="$GAMMAGUI_ASSET"
     [lorerim]="$LORERIM_ASSET"
     [wotlk]="$WOTLK_ASSET"
@@ -945,9 +942,6 @@ declare -A AI_ASSET=(
 )
 declare -A AI_DECOYS=(
     [streamhub]="StreamHub.AppImage.zsync"
-    [consolevault]="ConsoleVault_1.0.0_amd64.AppImage.sig ConsoleVault_1.0.0_amd64.deb"
-    [discripper]="DiscRipper.AppImage.zsync"
-    [griddown]="GridDown_1.0.0_amd64.AppImage.sig"
     [gammagui]="$GAMMAGUI_ASSET.zsync"
     [lorerim]="$LORERIM_ASSET.zsync"
     [wotlk]="$WOTLK_ASSET.zsync"
@@ -1010,7 +1004,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     appimg_json "$app" "$digest" > "$c/release.json"
     FAKE_BODY=( ["*"]="$PAYLOAD" )
     [[ "$app" == wotlk ]] && FAKE_BODY["/download/v1.0.0/$WOTLK_SUMS"]="$PAYLOAD_SHA  $WOTLK_ASSET"$'\n'
-    stub_verify=""; case "$app" in streamhub|consolevault|discripper|griddown|musicai|kvistcode) stub_verify=0 ;; esac
+    stub_verify=""; case "$app" in streamhub|musicai|kvistcode) stub_verify=0 ;; esac
 
     # 1. A fresh install ends with a runnable, stamped, launchable app.
     out="$(AI_VERIFY_RC="$stub_verify" appimg_install "$app" "$c" 2>&1)"; rc=$?
@@ -1088,20 +1082,14 @@ for app in "${APPIMAGE_KEYS[@]}"; do
 
     printf '{"message":"Not Found"}\n' > "$c4/release.json"
     out="$(AI_HTTP=404 appimg_install "$app" "$c4" 2>&1)"; rc=$?
-    if [[ "$app" == griddown ]]; then
-        check_eq "griddown: no published release is skipped, not fatal" 0 "$rc"
-        check_contains "griddown: the skip is explained" "no published release yet" "$out"
-    else
-        [[ $rc -ne 0 ]] && pass "$app: a 404 is fatal" || fail "$app: a 404 is fatal" "$out"
-    fi
+    [[ $rc -ne 0 ]] && pass "$app: a 404 is fatal" || fail "$app: a 404 is fatal" "$out"
 done
 
-# A 200 whose asset exists must still die when the app is the 404-forgiving one:
-# the skip may not become "ignore every failure".
-c="$tmp/ai-griddown-403"; mkdir -p "$c"
+# A refused lookup (rate limit) is fatal and says why.
+c="$tmp/ai-musicai-403"; mkdir -p "$c"
 printf '{"message":"API rate limit exceeded"}\n' > "$c/release.json"
-out="$(AI_HTTP=403 appimg_install griddown "$c" 2>&1)"; rc=$?
-[[ $rc -ne 0 ]] && pass "griddown: only a 404 is forgiven" || fail "griddown: only a 404 is forgiven" "$out"
+out="$(AI_HTTP=403 appimg_install musicai "$c" 2>&1)"; rc=$?
+[[ $rc -ne 0 ]] && pass "a 403 is fatal" || fail "a 403 is fatal" "$out"
 check_contains "a refused lookup is diagnosed, not just failed" "rate limit" "$out"
 
 # --dry-run through the same path touches nothing and downloads nothing.
@@ -1183,19 +1171,6 @@ verify_streamhub "$vd/app" v1 >/dev/null 2>&1 && fail "StreamHub: a yml with no 
 FAKE_BODY=()
 verify_streamhub "$vd/app" v1 >/dev/null 2>&1 && fail "StreamHub: an unfetchable yml is refused" || pass "StreamHub: an unfetchable yml is refused"
 
-# Disc Ripper: SHA-1 and length from the .zsync header.
-dsha="$(sha1sum "$vd/app" | awk '{print $1}')"; dlen="$(stat -c%s "$vd/app")"
-FAKE_BODY=( [".zsync"]=$'zsync: 0.6.2\nSHA-1: '"$dsha"$'\nLength: '"$dlen"$'\n\nBINARY' )
-verify_discripper "$vd/app" v1 >/dev/null 2>&1 && pass "Disc Ripper: a matching sha1 and length verify" || fail "Disc Ripper: a matching sha1 and length verify"
-FAKE_BODY=( [".zsync"]=$'SHA-1: '"$dsha"$'\nLength: 999\n\nBINARY' )
-verify_discripper "$vd/app" v1 >/dev/null 2>&1 && fail "Disc Ripper: a wrong length is refused" || pass "Disc Ripper: a wrong length is refused"
-FAKE_BODY=( [".zsync"]=$'SHA-1: 0000\nLength: '"$dlen"$'\n\nBINARY' )
-verify_discripper "$vd/app" v1 >/dev/null 2>&1 && fail "Disc Ripper: a wrong sha1 is refused" || pass "Disc Ripper: a wrong sha1 is refused"
-FAKE_BODY=( [".zsync"]=$'zsync: 0.6.2\n\nBINARY' )
-verify_discripper "$vd/app" v1 >/dev/null 2>&1 && fail "Disc Ripper: a header with no sha1 is refused" || pass "Disc Ripper: a header with no sha1 is refused"
-FAKE_BODY=()
-verify_discripper "$vd/app" v1 >/dev/null 2>&1 && fail "Disc Ripper: an unfetchable .zsync is refused" || pass "Disc Ripper: an unfetchable .zsync is refused"
-
 # GAMMA GUI / LoreRim: the API digest.
 verify_sha256_digest "$vd/app" "$PAYLOAD_SHA" >/dev/null 2>&1 && pass "sha256 digest: a match verifies" || fail "sha256 digest: a match verifies"
 verify_sha256_digest "$vd/app" "$OTHER_SHA" >/dev/null 2>&1 && fail "sha256 digest: a mismatch is refused" || pass "sha256 digest: a mismatch is refused"
@@ -1248,7 +1223,7 @@ group "Prebuilt AppImages: launchers"
 
 lc="$tmp/launchers"; mkdir -p "$lc"
 declare -A AI_EXPECT_WM=(
-    [streamhub]="StreamHub" [consolevault]="ConsoleVault" [discripper]="discripper" [griddown]="griddown"
+    [streamhub]="StreamHub"
     [gammagui]="StalkerGamma.Gui" [lorerim]="Lorerim.Gui" [wotlk]="WowWotlk.Gui" [musicai]="music-ai-player"
     [kvistcode]="kvistcode"
 )
@@ -1413,7 +1388,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     if [[ "$APP_VERIFY" == minisign ]]; then
         # The key compiled in here must be the one the app ships in its Tauri
         # config (base64 of the whole minisign key file), or every download fails.
-        branch=main; case "$app" in griddown) branch="$GRIDDOWN_BRANCH" ;; musicai) branch="$MUSICAI_BRANCH" ;; esac
+        branch=main; case "$app" in musicai) branch="$MUSICAI_BRANCH" ;; esac
         tauri_dir=src-tauri
         case "$app" in
             kvistcode) tauri_dir="$KVISTCODE_TAURI_DIR" ;;
@@ -1427,7 +1402,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     # The real binary must pass the installer's own verification — a failure
     # means a bad release or a broken verify path, and either refuses every install.
     case "$app" in
-    streamhub|discripper) : ;;   # fetched on a real run; not downloaded here
+    streamhub) : ;;   # fetched on a real run; not downloaded here
     *)
         dl="$(mktemp -d)"
         if curl -fsSL "$url" -o "$dl/app.AppImage" 2>/dev/null; then
@@ -2007,8 +1982,7 @@ check_contains "--dry-run would install packages" "[dry-run] sudo pacman -S --ne
 check_contains "--dry-run never invokes sudo" "no sudo needed" "$out"
 
 # A dry run must not leave a half-downloaded AppImage anywhere.
-if [[ -e "$fake_home/.local/bin/StreamHub.AppImage" || -e "$fake_home/.local/bin/ConsoleVault.AppImage" \
-   || -e "$fake_home/.local/bin/GridDown.AppImage" \
+if [[ -e "$fake_home/.local/bin/StreamHub.AppImage" \
    || -e "$fake_home/.local/bin/StalkerGammaGui.AppImage" || -e "$fake_home/.local/bin/LorerimAutoinstall.AppImage" \
    || -e "$fake_home/.local/bin/WowWotlkAutoinstall.AppImage" ]]; then
     fail "--dry-run downloads no AppImage"
@@ -2043,8 +2017,7 @@ check_contains "Dropbox uses Omarchy's own installer" "omarchy-install-service-d
 repair_json="$tmp/repair-release.json"
 python - "$repair_json" <<'PY'
 import json, sys
-names = ['StreamHub.AppImage', 'ConsoleVault_1_amd64.AppImage',
-         'DiscRipper.AppImage', 'GridDown_1_amd64.AppImage',
+names = ['StreamHub.AppImage',
          'StalkerGammaGui-x86_64.AppImage', 'LorerimAutoinstall-x86_64.AppImage',
          'WowWotlkAutoinstall-x86_64.AppImage', 'Music.AI.Player_1_amd64.AppImage',
          'Kvistcode_1_amd64.AppImage',
@@ -2054,7 +2027,7 @@ with open(sys.argv[1], 'w') as f:
         {'name': n, 'browser_download_url': 'https://example.invalid/download/v1/' + n}
         for n in names]}, f, indent=2)
 PY
-for app in streamhub consolevault discripper griddown gammagui lorerim wotlk musicai kvistcode; do
+for app in streamhub gammagui lorerim wotlk musicai kvistcode; do
     repair_case="$tmp/repair-$app"
     mkdir -p "$repair_case/data"
     touch "$repair_case/app.AppImage"

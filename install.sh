@@ -30,55 +30,14 @@ STREAMHUB_DIR="$HOME/.local/share/streamhub"
 STREAMHUB_APPIMAGE="$BIN_DIR/StreamHub.AppImage"   # unversioned name is deliberate; see StreamHub's README
 STREAMHUB_REPO="pl0xuee/StreamHub"
 
-# ConsoleVault is a Tauri app with the updater turned on, so like StreamHub it
-# replaces its own AppImage in place — same reason it lives under ~/.local/bin.
-# The release ships a versioned filename (ConsoleVault_x.y.z_amd64.AppImage); we
-# install it under a stable name because Tauri's updater overwrites whatever path
-# it's running from, and the .desktop launcher needs a filename that won't move.
-CONSOLEVAULT_DIR="$HOME/.local/share/consolevault"
-CONSOLEVAULT_APPIMAGE="$BIN_DIR/ConsoleVault.AppImage"
-CONSOLEVAULT_REPO="pl0xuee/ConsoleVault"
-# minisign public key, verbatim from the app's src-tauri/tauri.conf.json. It's
-# hard-coded rather than fetched at runtime on purpose: pulling the key from the
-# same GitHub release as the binary would "verify" a tampered download against a
-# tampered key, which is no verification at all. Bump this only if the app rotates
-# its signing key (and only from a source you trust, not the release page).
-CONSOLEVAULT_PUBKEY="RWRWvWU0rorx3lM6O7xZd/SBN3UzFI5a/fPThO4FQVe3iad5QNfwVo2J"
-
-# Disc Ripper is a PySide6/Qt AppImage that auto-rips DVDs/Blu-rays to H.265. Like
-# the other two it's fetched from GitHub Releases under a stable filename and lives
-# in ~/.local/bin. Unlike them the release publishes no signature or checksum asset
-# — only the AppImage and its .zsync — so the download is verified against the
-# full-file SHA-1 and length carried in that .zsync header. That's an integrity
-# check, not a signature: the .zsync rides in the same release, so it catches a
-# corrupt or truncated download, not a maliciously swapped release. It's the
-# strongest check the release offers, and still beats running the binary unchecked.
-DISCRIPPER_DIR="$HOME/.local/share/discripper"
-DISCRIPPER_APPIMAGE="$BIN_DIR/DiscRipper.AppImage"
-DISCRIPPER_REPO="pl0xuee/discripper"
-
-# GridDown is a Tauri app (offline US maps — streets, forest roads, trails), so it
-# follows ConsoleVault exactly: updater enabled, replaces its own AppImage in place,
-# release ships a versioned name (GridDown_x.y.z_amd64.AppImage) that we install
-# under a stable one. Note the repo's default branch is master, not main.
-GRIDDOWN_DIR="$HOME/.local/share/griddown"
-GRIDDOWN_APPIMAGE="$BIN_DIR/GridDown.AppImage"
-GRIDDOWN_REPO="pl0xuee/griddown"
-GRIDDOWN_BRANCH="master"
-# minisign public key from the app's src-tauri/tauri.conf.json. Tauri stores it
-# there base64-encoded (the whole key *file*); this is the decoded key line, which
-# is what `minisign -P` wants. Hard-coded for the same reason as ConsoleVault's:
-# a key fetched from the release it's meant to vouch for proves nothing.
-GRIDDOWN_PUBKEY="RWR4H5doHqJ0FJLVbBQvbrbWfmA74M7CFZWb4R7gejBvNR3iwMMe28Je"
-
 # Stalker GAMMA GUI is an Avalonia/.NET AppImage that downloads, installs,
 # updates and launches S.T.A.L.K.E.R. GAMMA through Steam/Proton. Unlike the
 # Tauri/Electron apps above it has NO self-updater — re-running this script is
 # how it updates, which the version stamp makes cheap. Its CI names the asset
 # unversioned already, and publishes no signature or checksum file; the only
 # digest anywhere is the per-asset sha256 the GitHub releases API reports, so
-# the download is checked against that. Same caveat as Disc Ripper's .zsync:
-# the digest comes from the same host as the binary, so it catches a corrupt
+# the download is checked against that. The digest comes from the same host
+# as the binary, so it catches a corrupt
 # or truncated download, not a swapped release — still the strongest check the
 # release offers.
 GAMMAGUI_DIR="$HOME/.local/share/stalkergammagui"
@@ -119,7 +78,7 @@ WOTLK_SUMS="SHA256SUMS"
 # Music AI Player is a Tauri music player for long coding sessions — SQLite
 # library, crossfade, shuffle, playlists, visualizer — filled from a yt-dlp
 # importer, a folder scan, or a local ACE-Step generator. Back to the
-# ConsoleVault/GridDown shape after the last three: the Tauri updater IS enabled
+# Tauri shape after the last three: the Tauri updater IS enabled
 # here (the release ships latest.json and a minisign .sig), so it replaces its
 # own AppImage in place and the version stamp only matters for the first run
 # after a release the app hasn't picked up itself. Versioned asset name
@@ -133,8 +92,8 @@ MUSICAI_REPO="pl0xuee/music-ai-player"
 MUSICAI_BRANCH="master"
 # minisign public key from the app's src-tauri/tauri.conf.json. Tauri stores it
 # there base64-encoded (the whole key *file*); this is the decoded key line, the
-# form `minisign -P` wants — same as GridDown's. Hard-coded for the same reason
-# as the others: a key fetched from the release it vouches for proves nothing.
+# form `minisign -P` wants. Hard-coded rather than fetched for the reason
+# that a key fetched from the release it vouches for proves nothing.
 MUSICAI_PUBKEY="RWQAo9xTlRVM+fTKa7sSVc0P+nIEuLCEDbEOtfEK10uMzI0sbx7BAO/S"
 
 # Kvistcode is a Tauri desktop app that runs Claude, Codex, Grok, local and ACP
@@ -149,7 +108,7 @@ KVISTCODE_APPIMAGE="$BIN_DIR/Kvistcode.AppImage"
 KVISTCODE_REPO="pl0xuee/kvistcode"
 KVISTCODE_TAURI_DIR="apps/desktop/src-tauri"
 # minisign public key from apps/desktop/src-tauri/tauri.conf.json, decoded to the
-# key line `minisign -P` wants — same as GridDown's and Music AI Player's.
+# key line `minisign -P` wants — same as Music AI Player's.
 KVISTCODE_PUBKEY="RWRE4k572FHJv9Z3EO3cfX7UA1+vKF8N+BLyDMk53Pv4ZEer54P/7oMm"
 
 # Armada was Kvistcode's old name; its repo now redirects to Kvistcode's. An
@@ -335,7 +294,7 @@ else
     BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; RESET=""
 fi
 STEP_N=0
-STEP_TOTAL=13    # preflight + 12 steps; recalculated below if --only is used
+STEP_TOTAL=10    # preflight + 9 steps; recalculated below if --only is used
 
 step() {
     STEP_N=$((STEP_N + 1))
@@ -420,8 +379,7 @@ github_api_diagnose() {
 
 # Authenticated GET, printing the body with the status appended on its own last
 # line. Callers split that off themselves, because they need to tell one failure
-# from another: GridDown treats a 404 as "no release cut yet" rather than an
-# error, and everything else turns the status into a diagnosis.
+# from another and turn the status into a diagnosis.
 github_api_raw() {
     local url="$1" token auth=()
     token="$(github_token)"
@@ -651,8 +609,7 @@ Usage: ./install.sh [options]
 Options:
   --dry-run       Print every command that would run, change nothing
   --only STEP     Run one step only:
-                    packages | streamhub | consolevault
-                    discripper | griddown | gammagui | lorerim | wotlk
+                    packages | streamhub | gammagui | lorerim | wotlk
                     musicai | kvistcode | config | omarchy
   --skip-upgrade  Don't run 'pacman -Syu' first (not recommended — see below)
   --desktop D     Force the desktop instead of detecting it:
@@ -692,7 +649,7 @@ while [[ $# -gt 0 ]]; do
         # Guard the arg count first: `shift 2` with only one argument left
         # returns non-zero, and set -e would then exit silently — no usage, no
         # error, nothing. `./install.sh --only` would just print nothing and fail.
-        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | streamhub | consolevault | discripper | griddown | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
+        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
                         ONLY="$2"; shift 2 ;;
         --skip-upgrade) SKIP_UPGRADE=1; shift ;;
         # Same arg-count guard as --only, for the same reason: `shift 2` with
@@ -707,8 +664,8 @@ done
 
 if [[ -n "$ONLY" ]]; then
     case "$ONLY" in
-        packages|streamhub|consolevault|discripper|griddown|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
-        *) die "--only takes: packages | streamhub | consolevault | discripper | griddown | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
+        packages|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
+        *) die "--only takes: packages | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
     esac
 fi
 if [[ -n "$DESKTOP_FORCED" ]]; then
@@ -1096,10 +1053,10 @@ ensure_codex_cli() {
     fi
 }
 
-# ── 3-11. Prebuilt AppImages ──────────────────────────────────────────────────
+# ── 2-7. Prebuilt AppImages ───────────────────────────────────────────────────
 #
-# StreamHub, ConsoleVault, Disc Ripper, GridDown, Stalker GAMMA GUI, LoreRim,
-# WotLK Autoinstall, Music AI Player and Kvistcode are all the same job:
+# StreamHub, Stalker GAMMA GUI, LoreRim, WotLK Autoinstall, Music AI Player
+# and Kvistcode are all the same job:
 # look up the latest GitHub release, download one AppImage under a stable name
 # into ~/.local/bin, verify it BEFORE it is made executable, write a launcher,
 # remember the version.
@@ -1119,12 +1076,11 @@ ensure_codex_cli() {
 #   APP_REPO                owner/name on GitHub
 #   APP_ASSET_RE            tail of the asset URL, as a grep regex. A trailing
 #                           quote is added, which is what keeps a sibling like
-#                           ...AppImage.sig or .zsync from matching
+#                           ...AppImage.sig from matching
 #   APP_ASSET               exact asset name, for verifiers that look it up
-#   APP_VERIFY              minisign | sha512 | zsync | sha256 | sums
+#   APP_VERIFY              minisign | sha512 | sha256 | sums
 #   APP_PUBKEY / APP_SUMS   minisign key / name of the checksum-file asset
 #   APP_UPDATES             parenthetical for "already installed"; may be empty
-#   APP_SKIP_NO_RELEASE     1 = a 404 means "no release cut yet": warn and move on
 #   APP_DESKTOP ...         the launcher; APP_WMCLASS must equal the window's
 #                           WM_CLASS or the taskbar shows a second, unmatched icon
 #   APP_ACTION_NAME / _ARGS one right-click launcher action, if any: its label
@@ -1134,7 +1090,7 @@ appimage_load() {
     APP_KEY="$1"
     APP_ASSET="" APP_PUBKEY="" APP_SUMS="" APP_EXEC_ARGS="" APP_MIME="" APP_POST=""
     APP_ACTION_NAME="" APP_ACTION_ARGS=""
-    APP_UPDATES="" APP_SKIP_NO_RELEASE=0
+    APP_UPDATES=""
     local self="it self-updates from here on"
     local noupd="no self-updater — a re-run picks up new releases"
 
@@ -1150,45 +1106,6 @@ appimage_load() {
         APP_COMMENT="Netflix, Prime Video, Disney+, Max, Hulu and YouTube in one app"
         APP_CATEGORIES="AudioVideo;Video;Player;"
         APP_ICON_URL="https://raw.githubusercontent.com/$STREAMHUB_REPO/master/assets/icon.png"
-        ;;
-    consolevault)
-        APP_STEP="ConsoleVault"; APP_REPORT="ConsoleVault"
-        APP_DIR="$CONSOLEVAULT_DIR"; APP_IMAGE="$CONSOLEVAULT_APPIMAGE"; APP_REPO="$CONSOLEVAULT_REPO"
-        APP_ASSET_RE='_amd64\.AppImage'; APP_VERIFY=minisign; APP_PUBKEY="$CONSOLEVAULT_PUBKEY"
-        APP_UPDATES="$self"
-        APP_DESKTOP="com.consolevault.app.desktop"; APP_WMCLASS="ConsoleVault"
-        APP_NAME="ConsoleVault"
-        APP_COMMENT="Launcher for your own physical ROM collection (SNES, N64, PS1, PS2, PS3)"
-        APP_CATEGORIES="Game;Emulator;"
-        APP_ICON_URL="https://raw.githubusercontent.com/$CONSOLEVAULT_REPO/main/src-tauri/icons/icon.png"
-        ;;
-    discripper)
-        APP_STEP="Disc Ripper"; APP_REPORT="Disc Ripper"
-        APP_DIR="$DISCRIPPER_DIR"; APP_IMAGE="$DISCRIPPER_APPIMAGE"; APP_REPO="$DISCRIPPER_REPO"
-        APP_ASSET_RE='/DiscRipper\.AppImage'; APP_VERIFY=zsync
-        APP_DESKTOP="com.discripper.app.desktop"; APP_WMCLASS="discripper"
-        APP_NAME="Disc Ripper"
-        APP_COMMENT="Auto-rip DVDs/Blu-rays to H.265 with Plex/Jellyfin naming"
-        APP_CATEGORIES="AudioVideo;Video;"
-        APP_ICON_URL="https://raw.githubusercontent.com/$DISCRIPPER_REPO/main/src/discripper/resources/icon.png"
-        ;;
-    griddown)
-        # The newest of these and it may not have cut a first release yet. That is
-        # "not ready", not "broken": warn and let the remaining steps run.
-        #
-        # The WM_CLASS is the crate name, not productName: it was "tauri-app"
-        # through v0.1.3, and griddown renamed the crate after that, so this
-        # tracks the new name. Anything still on <=v0.1.3 keeps the duplicate
-        # icon until the app updates itself.
-        APP_STEP="GridDown"; APP_REPORT="GridDown"
-        APP_DIR="$GRIDDOWN_DIR"; APP_IMAGE="$GRIDDOWN_APPIMAGE"; APP_REPO="$GRIDDOWN_REPO"
-        APP_ASSET_RE='_amd64\.AppImage'; APP_VERIFY=minisign; APP_PUBKEY="$GRIDDOWN_PUBKEY"
-        APP_UPDATES="$self"; APP_SKIP_NO_RELEASE=1
-        APP_DESKTOP="com.griddown.app.desktop"; APP_WMCLASS="griddown"
-        APP_NAME="GridDown"
-        APP_COMMENT="Offline US maps — streets, forest service roads, trails and terrain"
-        APP_CATEGORIES="Utility;Maps;Education;"
-        APP_ICON_URL="https://raw.githubusercontent.com/$GRIDDOWN_REPO/$GRIDDOWN_BRANCH/src-tauri/icons/icon.png"
         ;;
     gammagui)
         # WM_CLASS comes from the .NET assembly name (Avalonia), matching the
@@ -1301,7 +1218,7 @@ release_tag() {
 }
 
 # $2 is a regex for the end of the URL. The closing quote is part of the match,
-# so a name that merely starts the same (…AppImage.sig, …AppImage.zsync) can't
+# so a name that merely starts the same (…AppImage.sig) can't
 # stand in for the AppImage.
 release_asset_url() {
     local re="https://[^\"]*$2\""
@@ -1328,7 +1245,6 @@ appimage_verify_desc() {
     case "$APP_VERIFY" in
         minisign) printf 'verify minisign signature against the embedded public key' ;;
         sha512)   printf "verify sha512 against the release's latest-linux.yml" ;;
-        zsync)    printf "verify sha1/length against the release's DiscRipper.AppImage.zsync" ;;
         sha256)   printf "verify sha256 against the digest in the release's API record" ;;
         sums)     printf "verify sha256 against the release's %s" "$APP_SUMS" ;;
     esac
@@ -1341,7 +1257,6 @@ appimage_verify() {
     case "$APP_VERIFY" in
         minisign) verify_minisign "$file" "$url" "$APP_PUBKEY" ;;
         sha512)   verify_streamhub "$file" "$tag" ;;
-        zsync)    verify_discripper "$file" "$tag" ;;
         sha256)   verify_sha256_digest "$file" "$digest" ;;
         sums)     verify_sha256sums "$file" "$sums_url" "$digest" "$APP_ASSET" "$APP_SUMS" ;;
         *)        warn "no verifier for '$APP_VERIFY' — refusing the download"; return 1 ;;
@@ -1356,17 +1271,12 @@ install_appimage() {
     local release http tag url digest="" sums_url=""
 
     info "Checking latest release..."
-    # The raw helper appends the status on its own line, so "no release published
-    # yet" (404) can be told apart from a genuine failure.
+    # The raw helper appends the status on its own line, which the diagnosis
+    # below turns into a readable reason.
     release="$(github_api_raw "https://api.github.com/repos/$APP_REPO/releases/latest")"
     http="${release##*$'\n'}"
     release="${release%$'\n'*}"
 
-    if [[ "$http" == 404 && $APP_SKIP_NO_RELEASE -eq 1 ]]; then
-        warn "$APP_STEP has no published release yet — skipping (re-run this later to pick it up)"
-        report "$APP_REPORT" "skipped — no published release yet"
-        return 0
-    fi
     [[ "$http" == 200 ]] || die "$(github_api_diagnose "$http" "$release" "$(github_had_token)")"
 
     tag="$(release_tag "$release")"
@@ -1455,9 +1365,6 @@ install_appimage() {
 }
 
 install_streamhub()    { install_appimage streamhub; }
-install_consolevault() { install_appimage consolevault; }
-install_discripper()   { install_appimage discripper; }
-install_griddown()     { install_appimage griddown; }
 install_gammagui()     { install_appimage gammagui; }
 install_lorerim()      { install_appimage lorerim; }
 install_wotlk()        { install_appimage wotlk; }
@@ -1552,7 +1459,7 @@ prune_competing_launchers() {
 
     # Read the class off the launcher being kept rather than repeating the
     # literal at every call site. 63b72a5 is the standing reminder that
-    # these drift: GridDown's went from GridDown to griddown, and a call site
+    # these drift: an app's class can change case between releases, and a call site
     # left on the old value would delete the very launcher it means to protect.
     # No launcher, or one carrying no class, means nothing to compare against —
     # prune nothing rather than let an empty class match loosely.
@@ -1592,7 +1499,7 @@ prune_competing_launchers() {
 # is not the same as "verified", and is not a good enough reason to run the
 # binary anyway.
 
-# Tauri apps (ConsoleVault, GridDown, Music AI Player, Kvistcode): the
+# Tauri apps (Music AI Player, Kvistcode): the
 # release publishes a minisign signature next to the AppImage (…AppImage.sig),
 # checked against the public key baked into this script — never one fetched
 # from the release it is meant to vouch for.
@@ -1661,41 +1568,6 @@ PY
     warn "CHECKSUM MISMATCH — the download does not match the published sha512"
     warn "  expected: $expected"
     warn "  got:      $actual"
-    return 1
-}
-
-# Verify the AppImage against the SHA-1 and length recorded in its sibling .zsync
-# header (the release ships no .sig or checksum file). Returns non-zero if the
-# .zsync can't be fetched or the digest doesn't match — "couldn't check" is treated
-# as "failed", never as "passed".
-verify_discripper() {
-    local file="$1" tag="$2"
-    local zsync="$file.zsync" header expected_sha expected_len actual_sha actual_len
-
-    curl -fsSL -o "$zsync" \
-        "https://github.com/$DISCRIPPER_REPO/releases/download/$tag/DiscRipper.AppImage.zsync" 2>/dev/null \
-        || { warn "couldn't fetch the .zsync — cannot verify the download"; rm -f "$zsync"; return 1; }
-
-    # The .zsync is plain-text header lines, then a blank line, then a binary block.
-    # sed quits at that blank line so the binary is never fed into the field parse.
-    header="$(sed '/^$/q' "$zsync")"
-    rm -f "$zsync"
-
-    expected_sha="$(printf '%s\n' "$header" | grep -m1 '^SHA-1:' | awk '{print $2}')"
-    expected_len="$(printf '%s\n' "$header" | grep -m1 '^Length:' | awk '{print $2}')"
-    [[ -n "$expected_sha" ]] || { warn "no SHA-1 in the .zsync header — cannot verify"; return 1; }
-
-    actual_sha="$(sha1sum "$file" | awk '{print $1}')"
-    actual_len="$(stat -c%s "$file")"
-
-    if [[ "$actual_sha" == "$expected_sha" && "$actual_len" == "$expected_len" ]]; then
-        ok "checksum verified (sha1, from .zsync)"
-        return 0
-    fi
-
-    warn "CHECKSUM MISMATCH — the download does not match the .zsync header"
-    warn "  expected: $expected_sha ($expected_len bytes)"
-    warn "  got:      $actual_sha ($actual_len bytes)"
     return 1
 }
 
@@ -1768,7 +1640,7 @@ verify_sha256sums() {
     return 1
 }
 
-# ── 12. system config ─────────────────────────────────────────────────────────
+# ── 8. system config ──────────────────────────────────────────────────────────
 # ── network shares ────────────────────────────────────────────────────────────
 #
 # Mount SMB/CIFS shares at boot, from settings that live on the machine rather
@@ -3607,9 +3479,6 @@ main() {
     preflight
     wanted packages     && install_packages
     wanted streamhub    && install_streamhub
-    wanted consolevault && install_consolevault
-    wanted discripper   && install_discripper
-    wanted griddown     && install_griddown
     wanted gammagui     && install_gammagui
     wanted lorerim      && install_lorerim
     wanted wotlk        && install_wotlk
@@ -3650,9 +3519,6 @@ main() {
 
     printf '\n%s  Run them%s\n' "$BOLD" "$RESET"
     printf '    %sStreamHub.AppImage%s    Netflix / Prime / Disney+ in one app\n' "$BOLD" "$RESET"
-    printf '    %sConsoleVault.AppImage%s ROM-collection launcher (SNES → PS3)\n' "$BOLD" "$RESET"
-    printf '    %sDiscRipper.AppImage%s   auto-rip DVDs/Blu-rays to H.265 (Plex/Jellyfin)\n' "$BOLD" "$RESET"
-    printf '    %sGridDown.AppImage%s     offline US maps — roads, trails, terrain\n' "$BOLD" "$RESET"
     printf '    %sStalkerGammaGui.AppImage%s  install, update and play S.T.A.L.K.E.R. GAMMA\n' "$BOLD" "$RESET"
     printf '    %sLorerimAutoinstall.AppImage%s  one-click LoreRim (Wabbajack) install\n' "$BOLD" "$RESET"
     printf '    %sWowWotlkAutoinstall.AppImage%s  one-click WoW 3.3.5a client install\n' "$BOLD" "$RESET"

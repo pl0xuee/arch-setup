@@ -16,9 +16,6 @@ steam.desktop                           # Steam
 org.keepassxc.KeePassXC.desktop         # KeePassXC
 org.kde.dolphin.desktop                 # Dolphin (file manager)
 com.streamhub.app.desktop               # StreamHub
-com.consolevault.app.desktop            # ConsoleVault
-com.discripper.app.desktop              # Disc Ripper
-com.griddown.app.desktop                # GridDown
 com.stalkergamma.gui.desktop            # Stalker GAMMA GUI
 com.lorerim.autoinstall.desktop         # LoreRim Autoinstall
 com.wowwotlk.autoinstall.desktop        # WotLK Autoinstall

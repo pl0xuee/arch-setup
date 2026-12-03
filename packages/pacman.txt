@@ -25,8 +25,8 @@ base-devel                   # gcc, make, pkg-config wrappers
 pkgconf
 nodejs                       # StreamHub (only if building from source)
 npm
-fuse2                        # StreamHub + ConsoleVault: AppImages need libfuse.so.2
-minisign                     # verifies the Tauri apps' signed AppImages (ConsoleVault, Music AI Player, Kvistcode)
+fuse2                        # AppImages need libfuse.so.2
+minisign                     # verifies the Tauri apps' signed AppImages (Music AI Player, Kvistcode)
 
 # ── Music AI Player ───────────────────────────────────────────────────
 # The player itself bundles everything it needs; these two are for its YouTube
