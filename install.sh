@@ -3,8 +3,8 @@
 # Post-install setup for a fresh CachyOS or Omarchy box.
 #
 # Both ship a full desktop already, so this only installs the delta:
-# the apps that aren't on the ISO, plus two programs of mine that aren't
-# packaged anywhere and have to be built or fetched from GitHub.
+# the apps that aren't on the ISO, plus my own apps, fetched as prebuilt
+# AppImages from their GitHub releases.
 #
 # The desktop is detected at the start of the run and the steps that only exist
 # on one of them are gated on it — see detect_desktop() and the README. Nothing
@@ -110,6 +110,20 @@ KVISTCODE_TAURI_DIR="apps/desktop/src-tauri"
 # minisign public key from apps/desktop/src-tauri/tauri.conf.json, decoded to the
 # key line `minisign -P` wants — same as Music AI Player's.
 KVISTCODE_PUBKEY="RWRE4k572FHJv9Z3EO3cfX7UA1+vKF8N+BLyDMk53Pv4ZEer54P/7oMm"
+
+# Vesktop is a Discord client (Electron) with Vencord built in, fetched from
+# upstream's own GitHub releases rather than a repackaged AUR or distro build.
+# electron-builder publishes latest-linux.yml with a base64 sha512 per file, the
+# same check StreamHub gets; it comes from the same host as the binary, so it
+# catches a corrupt or truncated download, not a swapped release. The asset is
+# versioned (Vesktop-x.y.z.AppImage) and installed under a stable name.
+# vesktop.desktop matches the window class (vesktop) and shadows the launcher a
+# leftover package would carry; the old package is removed once this is in.
+VESKTOP_DIR="$HOME/.local/share/vesktop-appimage"
+VESKTOP_APPIMAGE="$BIN_DIR/Vesktop.AppImage"
+VESKTOP_REPO="Vencord/Vesktop"
+# Packages earlier runs installed Vesktop from: the AUR build and CachyOS's.
+VESKTOP_RETIRED_PKGS=(vesktop-bin vesktop)
 
 # Armada was Kvistcode's old name; its repo now redirects to Kvistcode's. An
 # install an earlier run left behind is removed once Kvistcode is in place —
@@ -235,6 +249,7 @@ OMARCHY_BAR_RIGHT_EXTRA=(
     pl0xuee.proton-for-omarchy  # Proton VPN panel (the plugin below)
     omarchy.dropbox         # Omarchy's own Dropbox service, installed below
     crmne.hyprmoncfg        # multi-monitor layout switcher (the plugin below)
+    pl0xuee.pingarchy       # GitHub notifications (the plugin below; reads through gh)
 )
 
 # Third-party shell plugins, installed with `omarchy plugin add`. They're added
@@ -243,6 +258,7 @@ OMARCHY_BAR_RIGHT_EXTRA=(
 OMARCHY_PLUGINS_GIT=(
     https://github.com/crmne/omarchy-hyprmoncfg.git
     https://github.com/pl0xuee/proton-for-omarchy.git
+    https://github.com/pl0xuee/pingarchy.git
 )
 
 # Plugins an earlier run installed and this list has since replaced, as
@@ -279,7 +295,7 @@ else
     BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; RESET=""
 fi
 STEP_N=0
-STEP_TOTAL=10    # preflight + 9 steps; recalculated below if --only is used
+STEP_TOTAL=11    # preflight + 10 steps; recalculated below if --only is used
 
 step() {
     STEP_N=$((STEP_N + 1))
@@ -305,6 +321,10 @@ die()  { printf '\n %s✗ error:%s %s\n\n' "$RED$BOLD" "$RESET" "$*" >&2; exit 1
 # a permissions or network fault. Send a token when one is around (5000 an
 # hour), and when we are refused, say which refusal it actually was.
 github_token() {
+    # main() looks the token up once and caches it: callers run this in a
+    # subshell, so it can't cache itself, and through Omarchy's mise wrapper each
+    # `gh auth token` costs a noticeable fraction of a second.
+    if [[ -n "${GITHUB_TOKEN_CACHE+x}" ]]; then printf '%s' "$GITHUB_TOKEN_CACHE"; return; fi
     local t=""
     if   [[ -n "${GH_TOKEN:-}" ]];     then t="$GH_TOKEN"
     elif [[ -n "${GITHUB_TOKEN:-}" ]]; then t="$GITHUB_TOKEN"
@@ -594,8 +614,8 @@ Usage: ./install.sh [options]
 Options:
   --dry-run       Print every command that would run, change nothing
   --only STEP     Run one step only:
-                    packages | streamhub | gammagui | lorerim | wotlk
-                    musicai | kvistcode | config | omarchy
+                    packages | vesktop | streamhub | gammagui | lorerim
+                    wotlk | musicai | kvistcode | config | omarchy
   --skip-upgrade  Don't run 'pacman -Syu' first (not recommended — see below)
   --desktop D     Force the desktop instead of detecting it:
                     kde | omarchy | other
@@ -617,8 +637,9 @@ Desktops:
   round — there is no Plasma panel to pin to, and powerdevil is not what
   handles idle there. Package sources follow /etc/os-release, not the desktop:
   CachyOS uses its existing repositories and gaming package list. Omarchy and
-  plain Arch use yay or paru for Brave Origin and Vesktop and keep their gaming
-  defaults. No repositories are added on either path.
+  plain Arch take Brave Origin from the Omarchy repo when it's enabled, and
+  keep their gaming defaults. Nothing is installed from the AUR, and no
+  repositories are added on either path. Vesktop is an AppImage everywhere.
 
 Notes:
   A full system upgrade runs first by default. On Arch-based systems that
@@ -634,7 +655,7 @@ while [[ $# -gt 0 ]]; do
         # Guard the arg count first: `shift 2` with only one argument left
         # returns non-zero, and set -e would then exit silently — no usage, no
         # error, nothing. `./install.sh --only` would just print nothing and fail.
-        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
+        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
                         ONLY="$2"; shift 2 ;;
         --skip-upgrade) SKIP_UPGRADE=1; shift ;;
         # Same arg-count guard as --only, for the same reason: `shift 2` with
@@ -649,8 +670,8 @@ done
 
 if [[ -n "$ONLY" ]]; then
     case "$ONLY" in
-        packages|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
-        *) die "--only takes: packages | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
+        packages|vesktop|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
+        *) die "--only takes: packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
     esac
 fi
 if [[ -n "$DESKTOP_FORCED" ]]; then
@@ -682,7 +703,7 @@ preflight() {
     # missing python would otherwise surface as a confusing checksum failure.
     have python || die "python is not installed (needed for checksum + JSON handling)."
 
-    for f in "$PKG_DIR/pacman.txt" "$PKG_DIR/aur.txt"; do
+    for f in "$PKG_DIR/pacman.txt"; do
         [[ -f "$f" ]] || die "missing package list: $f"
     done
 
@@ -751,9 +772,9 @@ cleanup() {
 
 # ── 1. pacman packages ────────────────────────────────────────────────────────
 install_packages() {
-    step "Repo and AUR packages"
+    step "Repo packages"
 
-    local aur_pkgs=() cachyos_pkgs=() aur_helper=""
+    local cachyos_pkgs=() omarchy_repo_pkgs=()
     if [[ "$(distro_id)" == cachyos ]]; then
         [[ -f "$PKG_DIR/pacman-cachyos.txt" ]] || die "missing package list: $PKG_DIR/pacman-cachyos.txt"
         pacman-conf --repo-list | grep -q '^cachyos' \
@@ -761,33 +782,23 @@ install_packages() {
         mapfile -t cachyos_pkgs < <(read_list "$PKG_DIR/pacman-cachyos.txt")
         info "CachyOS install — using its repositories and gaming packages."
     else
-        [[ -f "$PKG_DIR/aur.txt" ]] || die "missing package list: $PKG_DIR/aur.txt"
-        mapfile -t aur_pkgs < <(read_list "$PKG_DIR/aur.txt")
-        info "Arch/Omarchy install — Brave Origin and Vesktop from AUR; gaming defaults left to the distro."
-    fi
-    if [[ ${#aur_pkgs[@]} -gt 0 ]]; then
-        if have yay; then
-            aur_helper=yay
-        elif have paru; then
-            aur_helper=paru
-        elif [[ $DRY_RUN -eq 1 ]]; then
-            info "An AUR helper (yay or paru) is required for a real run."
-            aur_helper=yay
-        else
-            die "install yay or paru before running the packages step (needed for Brave Origin and Vesktop)."
-        fi
+        omarchy_repo_packages
+        info "Arch/Omarchy install — gaming defaults left to the distro."
     fi
 
+    # The upgrade and the install are one transaction: one database sync, one
+    # dependency resolution, and never a partial upgrade in between.
+    local sync=-S
     if [[ $SKIP_UPGRADE -eq 1 ]]; then
         skip "system upgrade skipped (--skip-upgrade)"
     else
-        info "Full system upgrade (avoids a partial-upgrade break)..."
-        run sudo pacman -Syu --noconfirm
+        info "Full system upgrade with the install (avoids a partial-upgrade break)..."
+        sync=-Syu
     fi
 
     local pkgs=() extra=()
     mapfile -t pkgs < <(read_list "$PKG_DIR/pacman.txt")
-    pkgs+=("${cachyos_pkgs[@]}")
+    pkgs+=("${cachyos_pkgs[@]}" "${omarchy_repo_pkgs[@]}")
 
     # Omarchy-only packages: things that exist to back an Omarchy shell widget.
     if [[ -f "$PKG_DIR/pacman-omarchy.txt" ]]; then
@@ -827,10 +838,7 @@ install_packages() {
     info "Installing ${#pkgs[@]} packages (already-present ones are skipped)..."
 
     if [[ $DRY_RUN -eq 1 ]]; then
-        run sudo pacman -S --needed --noconfirm "${pkgs[@]}"
-        if [[ ${#aur_pkgs[@]} -gt 0 ]]; then
-            run "$aur_helper" -S --aur --needed --noconfirm "${aur_pkgs[@]}"
-        fi
+        run sudo pacman "$sync" --needed --noconfirm "${pkgs[@]}"
         return 0
     fi
 
@@ -839,7 +847,7 @@ install_packages() {
     # dependencies pulled in behind the packages we asked for.
     local before after
     before="$(pacman -Qq | sort)"
-    sudo pacman -S --needed --noconfirm "${pkgs[@]}"
+    sudo pacman "$sync" --needed --noconfirm "${pkgs[@]}"
     after="$(pacman -Qq | sort)"
 
     local new_all=() new_wanted=()
@@ -870,14 +878,32 @@ install_packages() {
         fi
     fi
 
-    if [[ ${#aur_pkgs[@]} -gt 0 ]]; then
-        info "Installing ${#aur_pkgs[@]} AUR packages with $aur_helper..."
-        # Force AUR lookup even if another enabled repo carries the same names.
-        # Run as the user: the helper elevates only the pacman transaction.
-        "$aur_helper" -S --aur --needed --noconfirm "${aur_pkgs[@]}" || return 1
-        report "AUR packages" "installed or already present: ${aur_pkgs[*]}"
-    fi
+    return 0
+}
 
+# Fill omarchy_repo_pkgs (the caller's local) from packages/omarchy-repo.txt:
+# apps Omarchy's own repo carries prebuilt. Only the omarchy repo is consulted,
+# and only when it is enabled; on plain Arch without it, these are skipped with
+# a warning rather than built from the AUR.
+omarchy_repo_packages() {
+    local list="$PKG_DIR/omarchy-repo.txt" wanted=() missing=() p
+    [[ -f "$list" ]] || { warn "missing $list — Brave Origin will NOT be installed"; return 0; }
+    mapfile -t wanted < <(read_list "$list")
+    [[ ${#wanted[@]} -gt 0 ]] || return 0
+
+    local -A in_repo=()
+    if pacman-conf --repo-list 2>/dev/null | grep -qx omarchy; then
+        while IFS= read -r p; do in_repo[$p]=1; done < <(pacman -Slq omarchy 2>/dev/null || true)
+    fi
+    for p in "${wanted[@]}"; do
+        if [[ -n "${in_repo[$p]:-}" ]]; then omarchy_repo_pkgs+=("$p"); else missing+=("$p"); fi
+    done
+
+    [[ ${#omarchy_repo_pkgs[@]} -eq 0 ]] || info "From the Omarchy repo: ${omarchy_repo_pkgs[*]}"
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        warn "not in an enabled omarchy repo, so not installed: ${missing[*]}"
+        report "Packages" "skipped (no omarchy repo): ${missing[*]}"
+    fi
     return 0
 }
 
@@ -1022,12 +1048,14 @@ ensure_codex_cli() {
     fi
 
     info "Installing the Codex CLI..."
+    # CODEX_NON_INTERACTIVE: the installer otherwise ends by asking "Start Codex
+    # now?" on /dev/tty, which stalls the run until Enter is pressed.
     if [[ $DRY_RUN -eq 1 ]]; then
-        run "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+        run "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"
         return
     fi
 
-    if curl -fsSL https://chatgpt.com/codex/install.sh | sh; then
+    if curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh </dev/null; then
         # Like Claude, Codex installs to ~/.local/bin. It is not on PATH yet this
         # early in the run, so make the command available to the remaining steps.
         export PATH="$BIN_DIR:$PATH"
@@ -1075,7 +1103,7 @@ appimage_load() {
     APP_KEY="$1"
     APP_ASSET="" APP_PUBKEY="" APP_SUMS="" APP_EXEC_ARGS="" APP_MIME="" APP_POST=""
     APP_ACTION_NAME="" APP_ACTION_ARGS=""
-    APP_UPDATES=""
+    APP_UPDATES="" APP_ICON_EXT=png
     local self="it self-updates from here on"
     local noupd="no self-updater — a re-run picks up new releases"
 
@@ -1169,8 +1197,25 @@ appimage_load() {
         APP_ACTION_NAME="New Agent"; APP_ACTION_ARGS="--new-agent"
         APP_ICON_URL="https://raw.githubusercontent.com/$KVISTCODE_REPO/main/$KVISTCODE_TAURI_DIR/icons/icon.png"
         ;;
+    vesktop)
+        # %U and the discord: scheme match upstream's own launcher, so discord://
+        # links open here. update-desktop-database (refresh_desktop_db) makes
+        # the scheme registration take effect. Upstream ships an SVG icon only.
+        APP_STEP="Vesktop"; APP_REPORT="Vesktop"
+        APP_DIR="$VESKTOP_DIR"; APP_IMAGE="$VESKTOP_APPIMAGE"; APP_REPO="$VESKTOP_REPO"
+        APP_ASSET_RE='/Vesktop-[0-9][0-9.]*\.AppImage'; APP_VERIFY=sha512
+        APP_UPDATES="a re-run picks up new releases"; APP_POST=vesktop_post_install
+        APP_DESKTOP="vesktop.desktop"; APP_WMCLASS="vesktop"
+        APP_NAME="Vesktop"
+        APP_COMMENT="Discord client with Vencord built in"
+        APP_CATEGORIES="Network;InstantMessaging;Chat;"
+        APP_EXEC_ARGS="%U"; APP_MIME="x-scheme-handler/discord;"
+        APP_ICON_URL="https://raw.githubusercontent.com/$VESKTOP_REPO/main/build/icon.svg"
+        APP_ICON_EXT=svg
+        ;;
     *)  die "internal error: no AppImage spec for '$1'" ;;
     esac
+    APP_ICON="$APP_DIR/icon.$APP_ICON_EXT"
 }
 
 # The player needs nothing else, but its YouTube importer shells out to yt-dlp
@@ -1241,7 +1286,7 @@ appimage_verify() {
     local file="$1" tag="$2" url="$3" digest="$4" sums_url="$5"
     case "$APP_VERIFY" in
         minisign) verify_minisign "$file" "$url" "$APP_PUBKEY" ;;
-        sha512)   verify_streamhub "$file" "$tag" ;;
+        sha512)   verify_electron_sha512 "$file" "$tag" "$APP_REPO" "${url##*/}" ;;
         sha256)   verify_sha256_digest "$file" "$digest" ;;
         sums)     verify_sha256sums "$file" "$sums_url" "$digest" "$APP_ASSET" "$APP_SUMS" ;;
         *)        warn "no verifier for '$APP_VERIFY' — refusing the download"; return 1 ;;
@@ -1287,7 +1332,7 @@ install_appimage() {
         # a deleted .desktop or icon; a launcher from an older version of this
         # script can also carry a stale StartupWMClass, which splits the taskbar
         # icon.
-        if [[ ! -f "$APPS_DIR/$APP_DESKTOP" || ! -f "$APP_DIR/icon.png" ]] \
+        if [[ ! -f "$APPS_DIR/$APP_DESKTOP" || ! -f "$APP_ICON" ]] \
             || ! grep -qxF "StartupWMClass=$APP_WMCLASS" "$APPS_DIR/$APP_DESKTOP"; then
             info "Launcher missing or out of date — recreating it..."
             repair_app_launcher "$APP_KEY"
@@ -1316,7 +1361,7 @@ install_appimage() {
         run "$(appimage_verify_desc)"
         run chmod +x "$tmp"
         run mv -f "$tmp" "$APP_IMAGE"
-        run curl -fsSL -o "$APP_DIR/icon.png" "$APP_ICON_URL"
+        run curl -fsSL -o "$APP_ICON" "$APP_ICON_URL"
         run "write $APPS_DIR/$APP_DESKTOP"
         prune_competing_launchers "$APP_DESKTOP"
         run "stamp version $tag"
@@ -1334,7 +1379,7 @@ install_appimage() {
         chmod +x "$tmp"
         mv -f "$tmp" "$APP_IMAGE"
 
-        curl -fsSL -o "$APP_DIR/icon.png" "$APP_ICON_URL" \
+        curl -fsSL -o "$APP_ICON" "$APP_ICON_URL" \
             || warn "couldn't fetch the icon — the launcher entry will fall back to a generic one"
 
         write_app_desktop "$APP_KEY"
@@ -1349,12 +1394,49 @@ install_appimage() {
     report "$APP_REPORT" "$tag (prebuilt AppImage) → $APP_IMAGE"
 }
 
+install_vesktop()      { install_appimage vesktop && retire_vesktop_packages; }
 install_streamhub()    { install_appimage streamhub; }
 install_gammagui()     { install_appimage gammagui; }
 install_lorerim()      { install_appimage lorerim; }
 install_wotlk()        { install_appimage wotlk; }
 install_musicai()      { install_appimage musicai; }
 install_kvistcode()    { ensure_claude_cli; ensure_codex_cli; install_appimage kvistcode && retire_armada; }
+
+# `vesktop` on PATH, the way the package used to provide it. Same rule as
+# Kvistcode's link: a real file in the way is someone else's and stays.
+vesktop_post_install() {
+    local link="$BIN_DIR/vesktop"
+    if [[ -e "$link" && ! -L "$link" ]]; then
+        warn "$link exists and isn't a symlink — left alone"
+        return 0
+    fi
+    ln -sfn "$VESKTOP_APPIMAGE" "$link"
+}
+
+# Remove the Vesktop package an earlier run installed (AUR or CachyOS), now that
+# the AppImage replaces it. Only once the AppImage is actually there, so a
+# failed download never leaves neither. Settings and login live in
+# ~/.config/vesktop, which both use, and are not touched. -R alone, not -Rns:
+# nothing else this package may have pulled in is removed behind your back.
+retire_vesktop_packages() {
+    [[ -f "$VESKTOP_APPIMAGE" || $DRY_RUN -eq 1 ]] || return 0
+    # Exact names from -Qq, not `pacman -Q <name>`: that also matches what a
+    # package provides, and vesktop-bin provides vesktop.
+    local p installed=()
+    local -A have_pkg=()
+    while IFS= read -r p; do have_pkg[$p]=1; done < <(pacman -Qq 2>/dev/null || true)
+    for p in "${VESKTOP_RETIRED_PKGS[@]}"; do
+        [[ -n "${have_pkg[$p]:-}" ]] && installed+=("$p")
+    done
+    [[ ${#installed[@]} -gt 0 ]] || return 0
+    if run sudo pacman -R --noconfirm "${installed[@]}"; then
+        [[ $DRY_RUN -eq 1 ]] && return 0
+        ok "removed the old Vesktop package (${installed[*]}) — the AppImage replaces it, settings kept"
+        report "" "removed package ${installed[*]} (replaced by the AppImage)"
+    else
+        warn "couldn't remove ${installed[*]} — remove it by hand: sudo pacman -R ${installed[*]}"
+    fi
+}
 
 # Remove what an earlier run installed as Armada, now that Kvistcode replaces it.
 # Only once Kvistcode is actually there, so a failed install never leaves
@@ -1392,7 +1474,7 @@ write_app_desktop() {
         printf 'Name=%s\n' "$APP_NAME"
         printf 'Comment=%s\n' "$APP_COMMENT"
         printf 'Exec=%s%s\n' "$APP_IMAGE" "${APP_EXEC_ARGS:+ $APP_EXEC_ARGS}"
-        printf 'Icon=%s\n' "$APP_DIR/icon.png"
+        printf 'Icon=%s\n' "$APP_ICON"
         printf 'Terminal=false\n'
         printf 'Categories=%s\n' "$APP_CATEGORIES"
         printf 'StartupNotify=true\n'
@@ -1412,8 +1494,8 @@ write_app_desktop() {
 repair_app_launcher() {
     appimage_load "$1"
     run mkdir -p "$APPS_DIR" "$APP_DIR"
-    if [[ ! -f "$APP_DIR/icon.png" ]]; then
-        run curl -fsSL -o "$APP_DIR/icon.png" "$APP_ICON_URL" || warn "couldn't fetch the icon"
+    if [[ ! -f "$APP_ICON" ]]; then
+        run curl -fsSL -o "$APP_ICON" "$APP_ICON_URL" || warn "couldn't fetch the icon"
     fi
     run write_app_desktop "$1"
     run refresh_desktop_db
@@ -1523,12 +1605,22 @@ verify_minisign() {
 # latest-linux.yml. Returns non-zero if it doesn't match, or if the checksum
 # can't be fetched at all — "couldn't verify" is not the same as "verified", and
 # is not a good enough reason to run the binary anyway.
-verify_streamhub() {
-    local file="$1" tag="$2"
-    local yml expected
+#
+# electron-builder apps (StreamHub, Vesktop). The top-level sha512 belongs to the
+# file named by the top-level path:, which must be the asset we downloaded.
+#   $1 file  $2 tag  $3 owner/repo  $4 asset name (optional)
+verify_electron_sha512() {
+    local file="$1" tag="$2" repo="$3" asset="${4:-}"
+    local yml expected path
 
-    yml="$(curl -fsSL "https://github.com/$STREAMHUB_REPO/releases/download/$tag/latest-linux.yml" 2>/dev/null)" \
+    yml="$(curl -fsSL "https://github.com/$repo/releases/download/$tag/latest-linux.yml" 2>/dev/null)" \
         || { warn "couldn't fetch latest-linux.yml — cannot verify the download"; return 1; }
+
+    path="$(grep -m1 '^path:' <<<"$yml" | awk '{print $2}' || true)"
+    if [[ -n "$asset" && -n "$path" && "$path" != "$asset" ]]; then
+        warn "latest-linux.yml describes $path, not the downloaded $asset — cannot verify the download"
+        return 1
+    fi
 
     # The sha512 is base64, not hex, which is what electron-builder emits.
     expected="$(grep -m1 '^sha512:' <<<"$yml" | awk '{print $2}')"
@@ -1952,7 +2044,7 @@ brave_profile_dir() {
     # Not installed yet. In a full run it will be by the time this is called —
     # packages is step 1 and the config step is last — so this is really the
     # `--only config` path on a box with no Brave at all. Go with whichever
-    # profile is already on disk, then default to the Origin build in aur.txt.
+    # profile is already on disk, then default to the Origin build in omarchy-repo.txt.
     if [[ -d "$base/Brave-Origin"  ]]; then printf '%s/Brave-Origin'  "$base"; return; fi
     if [[ -d "$base/Brave-Browser" ]]; then printf '%s/Brave-Browser' "$base"; return; fi
     printf '%s/Brave-Origin' "$base"
@@ -3365,6 +3457,10 @@ main() {
 
     preflight
     wanted packages     && install_packages
+    wanted vesktop      && install_vesktop
+    # Cached after the packages step, which is what installs gh on a fresh box.
+    # Not exported: child processes (the CLI installers) never see it.
+    GITHUB_TOKEN_CACHE="$(github_token)"
     wanted streamhub    && install_streamhub
     wanted gammagui     && install_gammagui
     wanted lorerim      && install_lorerim
@@ -3405,6 +3501,7 @@ main() {
     fi
 
     printf '\n%s  Run them%s\n' "$BOLD" "$RESET"
+    printf '    %svesktop%s               Discord, with Vencord built in\n' "$BOLD" "$RESET"
     printf '    %sStreamHub.AppImage%s    Netflix / Prime / Disney+ in one app\n' "$BOLD" "$RESET"
     printf '    %sStalkerGammaGui.AppImage%s  install, update and play S.T.A.L.K.E.R. GAMMA\n' "$BOLD" "$RESET"
     printf '    %sLorerimAutoinstall.AppImage%s  one-click LoreRim (Wabbajack) install\n' "$BOLD" "$RESET"

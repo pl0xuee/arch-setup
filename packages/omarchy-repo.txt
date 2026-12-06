@@ -1,0 +1,4 @@
+# Omarchy and plain Arch only (native CachyOS uses pacman-cachyos.txt instead).
+# Installed with pacman from Omarchy's own repo when it is enabled. Without it
+# (plain Arch) these are skipped with a warning; nothing comes from the AUR.
+brave-origin-bin            # Brave Origin, maintained by Brave

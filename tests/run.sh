@@ -139,7 +139,7 @@ fi
 # ("this name is NOT in that list"), which an empty array satisfies — so without
 # this, a list file that was never committed makes the suite go green for
 # precisely the deployment it would break.
-for f in aur pacman-kde pacman-cachyos; do
+for f in omarchy-repo pacman-kde pacman-cachyos; do
     if [[ -f "$REPO_ROOT/packages/$f.txt" ]]; then
         pass "packages/$f.txt exists"
     else
@@ -162,9 +162,19 @@ for p in kscreen qt6-imageformats; do
 done
 
 # The shared repo list must remain installable from Arch's own repositories.
-mapfile -t aur_pkgs < <(read_list "$REPO_ROOT/packages/aur.txt")
-check_eq "AUR list contains only Brave Origin and Vesktop" \
-    "brave-origin-bin vesktop-bin" "${aur_pkgs[*]}"
+mapfile -t omarchy_repo_pkgs < <(read_list "$REPO_ROOT/packages/omarchy-repo.txt")
+check_eq "the omarchy-repo list contains only Brave Origin" \
+    "brave-origin-bin" "${omarchy_repo_pkgs[*]}"
+if [[ -e "$REPO_ROOT/packages/aur.txt" ]]; then
+    fail "there is no AUR package list any more" "packages/aur.txt is back"
+else
+    pass "there is no AUR package list any more"
+fi
+if grep -qE '(^|[^a-z])(yay|paru)( |$)|--aur' "$SCRIPT"; then
+    fail "install.sh never calls an AUR helper" "$(grep -nE '(^|[^a-z])(yay|paru)( |$)|--aur' "$SCRIPT" | head -3)"
+else
+    pass "install.sh never calls an AUR helper"
+fi
 
 if arch_only="$(pacman -Sl core extra multilib 2>/dev/null | awk '{print $2}' | sort -u)" \
    && [[ -n "$arch_only" ]]; then
@@ -183,14 +193,14 @@ else
 fi
 
 leaked=()
-for p in "${aur_pkgs[@]}"; do
+for p in "${omarchy_repo_pkgs[@]}"; do
     printf '%s\n' "${real[@]}" | grep -qx "$p" && leaked+=("$p")
 done
 if [[ ${#leaked[@]} -eq 0 ]]; then
-    pass "no AUR package leaked into pacman.txt (${#aur_pkgs[@]} checked)"
+    pass "no omarchy-repo package leaked into pacman.txt (${#omarchy_repo_pkgs[@]} checked)"
 else
-    fail "no AUR package leaked into pacman.txt" \
-         "these would break the whole transaction on Arch: ${leaked[*]}"
+    fail "no omarchy-repo package leaked into pacman.txt" \
+         "these would break the whole transaction on plain Arch: ${leaked[*]}"
 fi
 
 
@@ -246,55 +256,42 @@ else
     fail "all KDE-only packages resolve" "not found: ${missing[*]}"
 fi
 
-# ── AUR package installation, without repo or gaming changes ──────────────────
-group "AUR package installation"
+# ── Omarchy-repo packages, without the AUR or gaming changes ──────────────────
+group "Omarchy-repo packages"
 
 conf_before="$(sha256sum /etc/pacman.conf)"
-for helper in yay paru; do
-    out="$( distro_id() { printf omarchy; }; have() { [[ "$1" == "$helper" ]]; }
-            DRY_RUN=1 SKIP_UPGRADE=1 DESKTOP=omarchy
-            install_packages 2>&1 )"
-    check_contains "$helper explicitly installs both apps from the AUR" \
-        "$helper -S --aur --needed --noconfirm brave-origin-bin vesktop-bin" "$out"
-    if grep -qE 'cachyos|pacman-key|lib32-vulkan-radeon|protonup-qt|wine|gamescope|mangohud' <<<"$out"; then
-        fail "$helper dry run adds no CachyOS sources or gaming packages" "$out"
-    else
-        pass "$helper dry run adds no CachyOS sources or gaming packages"
-    fi
-done
-check_eq "a package dry run leaves pacman.conf untouched" "$conf_before" "$(sha256sum /etc/pacman.conf)"
-
-# A real invocation must fail before running sudo if an AUR helper is absent.
-out="$( distro_id() { printf omarchy; }; have() { return 1; }
-        sudo() { echo UNEXPECTED_SUDO; return 1; }
-        DRY_RUN=0 SKIP_UPGRADE=0 DESKTOP=omarchy
+# With the omarchy repo enabled, Brave Origin comes from it through pacman.
+out="$( distro_id() { printf arch; }
+        pacman-conf() { printf 'omarchy\ncore\nextra\nmultilib\n'; }
+        pacman() { [[ "$1" == -Slq && "$2" == omarchy ]] && printf 'brave-bin\nbrave-origin-bin\n'; return 0; }
+        DRY_RUN=1 SKIP_UPGRADE=1 DESKTOP=omarchy
         install_packages 2>&1 )"; rc=$?
-[[ $rc -ne 0 ]] && pass "a missing AUR helper fails the packages step" \
-                 || fail "a missing AUR helper fails the packages step"
-check_contains "the missing-helper error explains the fix" "install yay or paru" "$out"
-if [[ "$out" == *UNEXPECTED_SUDO* ]]; then
-    fail "missing-helper detection happens before system changes" "$out"
+check_eq "the omarchy-repo plan succeeds with no AUR helper" 0 "$rc"
+check_contains "the omarchy repo supplies brave-origin-bin through pacman" \
+    "brave-origin-bin" "$(grep -F '[dry-run] sudo pacman' <<<"$out")"
+if grep -qE 'cachyos|pacman-key|lib32-vulkan-radeon|protonup-qt|wine|gamescope|mangohud' <<<"$out"; then
+    fail "the dry run adds no CachyOS sources or gaming packages" "$out"
 else
-    pass "missing-helper detection happens before system changes"
+    pass "the dry run adds no CachyOS sources or gaming packages"
 fi
 
-# Exercise the real transaction path with commands stubbed: AUR must still run
-# when all repo packages are already present, and its failures must propagate.
-for aur_status in 0 1; do
-    out="$( distro_id() { printf omarchy; }; have() { [[ "$1" == yay ]]; }
-            sudo() { echo "MOCK_SUDO $*"; }
-            pacman() { [[ "$1" == -Qq ]] && printf 'existing-package\n'; }
-            yay() { echo "MOCK_YAY $*"; return "$aur_status"; }
-            DRY_RUN=0 SKIP_UPGRADE=1 DESKTOP=omarchy
-            install_packages 2>&1 )"; rc=$?
-    check_eq "AUR status $aur_status propagates from the packages step" "$aur_status" "$rc"
-    check_contains "AUR runs when repo packages are already installed (status $aur_status)" \
-        "MOCK_YAY -S --aur --needed --noconfirm brave-origin-bin vesktop-bin" "$out"
-done
+# Plain Arch without the omarchy repo: skipped with a warning, not fatal.
+out="$( distro_id() { printf arch; }
+        pacman-conf() { printf 'core\nextra\nmultilib\n'; }
+        DRY_RUN=1 SKIP_UPGRADE=1 DESKTOP=other
+        install_packages 2>&1 )"; rc=$?
+check_eq "no omarchy repo is not fatal" 0 "$rc"
+check_contains "no omarchy repo warns what was skipped" "not installed: brave-origin-bin" "$out"
+if grep -F '[dry-run] sudo pacman' <<<"$out" | grep -qF brave-origin-bin; then
+    fail "brave-origin-bin is not requested without the omarchy repo" "$out"
+else
+    pass "brave-origin-bin is not requested without the omarchy repo"
+fi
+check_eq "a package dry run leaves pacman.conf untouched" "$conf_before" "$(sha256sum /etc/pacman.conf)"
 
 for p in cachyos-gaming-meta cachyos-gaming-applications protonup-qt \
          proton-cachyos-slr wine-cachyos-opt lib32-vulkan-radeon; do
-    if printf '%s\n' "${real[@]}" "${aur_pkgs[@]}" | grep -qx "$p"; then
+    if printf '%s\n' "${real[@]}" "${omarchy_repo_pkgs[@]}" | grep -qx "$p"; then
         fail "$p is left out of the Omarchy package lists"
     else
         pass "$p is left out of the Omarchy package lists"
@@ -305,27 +302,19 @@ done
 group "Distro-specific packages"
 mapfile -t native_pkgs < <(read_list "$REPO_ROOT/packages/pacman-cachyos.txt")
 check_eq "native CachyOS retains its apps and gaming packages" \
-    "brave-origin-bin vesktop protonup-qt cachyos-gaming-meta cachyos-gaming-applications lib32-vulkan-radeon" \
+    "brave-origin-bin protonup-qt cachyos-gaming-meta cachyos-gaming-applications lib32-vulkan-radeon" \
     "${native_pkgs[*]}"
 for distro in omarchy arch cachyos; do
     for desktop in omarchy kde other; do
         out="$( distro_id() { printf '%s' "$distro"; }
                 pacman-conf() { printf 'core\nextra\nmultilib\ncachyos\n'; }
-                have() { [[ "$1" == yay ]]; }
                 DRY_RUN=1 SKIP_UPGRADE=1 DESKTOP="$desktop"
                 install_packages 2>&1 )"; rc=$?
         check_eq "$distro with $desktop desktop has a valid package plan" 0 "$rc"
         if [[ "$distro" == cachyos ]]; then
             check_contains "$distro/$desktop uses the CachyOS package list" \
                 "${native_pkgs[*]}" "$out"
-            if [[ "$out" == *'--aur'* ]]; then
-                fail "$distro/$desktop does not use AUR" "$out"
-            else
-                pass "$distro/$desktop does not use AUR"
-            fi
         else
-            check_contains "$distro/$desktop uses AUR despite an enabled CachyOS repo" \
-                'yay -S --aur --needed --noconfirm brave-origin-bin vesktop-bin' "$out"
             if [[ "$out" == *cachyos-gaming* || "$out" == *protonup-qt* || "$out" == *lib32-vulkan-radeon* ]]; then
                 fail "$distro/$desktop keeps its gaming defaults" "$out"
             else
@@ -341,7 +330,7 @@ out="$( distro_id() { printf cachyos; }
         pacman() { [[ "$1" == -Qq ]] && printf 'existing-package\n'; }
         DRY_RUN=0 SKIP_UPGRADE=1 DESKTOP=kde
         install_packages 2>&1 )"; rc=$?
-check_eq "native CachyOS installs without an AUR helper" 0 "$rc"
+check_eq "native CachyOS installs its packages" 0 "$rc"
 check_contains "native CachyOS passes its apps to pacman" "${native_pkgs[*]}" "$out"
 out="$( distro_id() { printf cachyos; }
         pacman-conf() { printf 'core\nextra\n'; }
@@ -529,7 +518,7 @@ check_eq "upstream brave installed -> Brave-Browser" "$HOME/.config/BraveSoftwar
 d="$( have() { false; }; HOME="$tmp/nobrave"; mkdir -p "$HOME/.config/BraveSoftware/Brave-Browser"; brave_profile_dir )"
 check_eq "no brave, but a Brave-Browser profile -> Brave-Browser" \
     "$tmp/nobrave/.config/BraveSoftware/Brave-Browser" "$d"
-# With no installed browser or profile, use the Origin build in aur.txt.
+# With no installed browser or profile, use the Origin build in omarchy-repo.txt.
 d="$( have() { false; }
       HOME="$tmp/nobrave2"; mkdir -p "$HOME"; brave_profile_dir )"
 check_eq "no browser or profile -> Brave-Origin" \
@@ -902,7 +891,7 @@ fi
 # release and download are pushed through the real install path (under the real
 # `set -euo pipefail`), and the verifiers are run against fixtures, rather than
 # grepping the source for the text of each app's own function.
-APPIMAGE_KEYS=(streamhub gammagui lorerim wotlk musicai kvistcode)
+APPIMAGE_KEYS=(vesktop streamhub gammagui lorerim wotlk musicai kvistcode)
 
 # Stand-in for curl. Serves FAKE_BODY[<url suffix>] (the longest matching suffix
 # wins; the empty suffix is the default), writes to -o's target or stdout, logs
@@ -933,6 +922,7 @@ fake_curl() {
 # The asset each app publishes, and the neighbours a sloppy pattern would grab
 # instead. The decoys are listed FIRST, so `head -1` picking the wrong one shows.
 declare -A AI_ASSET=(
+    [vesktop]="Vesktop-1.0.0.AppImage"
     [streamhub]="StreamHub.AppImage"
     [gammagui]="$GAMMAGUI_ASSET"
     [lorerim]="$LORERIM_ASSET"
@@ -941,6 +931,7 @@ declare -A AI_ASSET=(
     [kvistcode]="Kvistcode_1.0.0_amd64.AppImage"
 )
 declare -A AI_DECOYS=(
+    [vesktop]="Vesktop-1.0.0-arm64.AppImage Vesktop-1.0.0.AppImage.blockmap vesktop-1.0.0.tar.gz vesktop-1.0.0.x86_64.rpm"
     [streamhub]="StreamHub.AppImage.zsync"
     [gammagui]="$GAMMAGUI_ASSET.zsync"
     [lorerim]="$LORERIM_ASSET.zsync"
@@ -952,6 +943,7 @@ declare -A AI_DECOYS=(
 PAYLOAD="the payload"
 PAYLOAD_SHA="$(printf '%s' "$PAYLOAD" | sha256sum | awk '{print $1}')"
 OTHER_SHA="$(printf 'something else' | sha256sum | awk '{print $1}')"
+PAYLOAD_SHA512_B64="$(python -c 'import base64,hashlib,sys;print(base64.b64encode(hashlib.sha512(sys.argv[1].encode()).digest()).decode())' "$PAYLOAD")"
 
 # appimg_json KEY DIGEST > release.json — the API's view of a release.
 appimg_json() {
@@ -1004,6 +996,8 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     appimg_json "$app" "$digest" > "$c/release.json"
     FAKE_BODY=( ["*"]="$PAYLOAD" )
     [[ "$app" == wotlk ]] && FAKE_BODY["/download/v1.0.0/$WOTLK_SUMS"]="$PAYLOAD_SHA  $WOTLK_ASSET"$'\n'
+    # Vesktop runs the real electron-builder verifier, path: check included.
+    [[ "$app" == vesktop ]] && FAKE_BODY["latest-linux.yml"]="path: ${AI_ASSET[vesktop]}"$'\n'"sha512: $PAYLOAD_SHA512_B64"$'\n'
     stub_verify=""; case "$app" in streamhub|musicai|kvistcode) stub_verify=0 ;; esac
 
     # 1. A fresh install ends with a runnable, stamped, launchable app.
@@ -1012,8 +1006,8 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     [[ -x "$c/bin/app.AppImage" ]] && pass "$app: AppImage is installed and executable" \
         || fail "$app: AppImage is installed and executable" "$out"
     check_eq "$app: version stamp records the tag" "v1.0.0" "$(cat "$c/data/.version" 2>/dev/null)"
-    [[ -f "$c/data/icon.png" ]] && pass "$app: icon is fetched" || fail "$app: icon is fetched"
     appimage_load "$app"
+    [[ -f "$c/data/icon.$APP_ICON_EXT" ]] && pass "$app: icon is fetched" || fail "$app: icon is fetched"
     [[ -f "$c/apps/$APP_DESKTOP" ]] && pass "$app: launcher is written" || fail "$app: launcher is written"
     [[ ! -e "$c/bin/app.AppImage.partial" ]] && pass "$app: no .partial left behind" || fail "$app: no .partial left behind"
     # The pattern must pick the AppImage out of its .sig/.zsync/.deb neighbours.
@@ -1061,6 +1055,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     appimg_json "$app" "$bad_digest" > "$c3/release.json"
     if [[ -n "$stub_verify" ]]; then bad_rc=1; else bad_rc=""; fi
     if [[ "$app" == wotlk ]]; then FAKE_BODY["/download/v1.0.0/$WOTLK_SUMS"]="$OTHER_SHA  $WOTLK_ASSET"$'\n'; fi
+    if [[ "$app" == vesktop ]]; then FAKE_BODY["latest-linux.yml"]="path: ${AI_ASSET[vesktop]}"$'\n'"sha512: AAAA"$'\n'; fi
     out="$(AI_VERIFY_RC="$bad_rc" appimg_install "$app" "$c3" 2>&1)"; rc=$?
     [[ $rc -ne 0 ]] && pass "$app: a failed verification aborts the install" \
         || fail "$app: a failed verification aborts the install" "exit 0: $out"
@@ -1163,13 +1158,19 @@ fi
 # StreamHub: base64 sha512 from latest-linux.yml.
 sh512="$(python -c 'import base64,hashlib,sys;print(base64.b64encode(hashlib.sha512(sys.argv[1].encode()).digest()).decode())' "$PAYLOAD")"
 FAKE_BODY=( ["latest-linux.yml"]=$'version: 1\nsha512: '"$sh512"$'\n' )
-verify_streamhub "$vd/app" v1 >/dev/null 2>&1 && pass "StreamHub: a matching sha512 verifies" || fail "StreamHub: a matching sha512 verifies"
+verify_electron_sha512 "$vd/app" v1 owner/repo >/dev/null 2>&1 && pass "StreamHub: a matching sha512 verifies" || fail "StreamHub: a matching sha512 verifies"
+FAKE_BODY=( ["latest-linux.yml"]=$'path: Other-1.AppImage\nsha512: '"$sh512"$'\n' )
+verify_electron_sha512 "$vd/app" v1 owner/repo App-1.AppImage >/dev/null 2>&1 \
+    && fail "electron: a yml describing another file is refused" || pass "electron: a yml describing another file is refused"
+FAKE_BODY=( ["latest-linux.yml"]=$'path: App-1.AppImage\nsha512: '"$sh512"$'\n' )
+verify_electron_sha512 "$vd/app" v1 owner/repo App-1.AppImage >/dev/null 2>&1 \
+    && pass "electron: a yml describing the downloaded file verifies" || fail "electron: a yml describing the downloaded file verifies"
 FAKE_BODY=( ["latest-linux.yml"]=$'sha512: AAAA\n' )
-verify_streamhub "$vd/app" v1 >/dev/null 2>&1 && fail "StreamHub: a mismatched sha512 is refused" || pass "StreamHub: a mismatched sha512 is refused"
+verify_electron_sha512 "$vd/app" v1 owner/repo >/dev/null 2>&1 && fail "StreamHub: a mismatched sha512 is refused" || pass "StreamHub: a mismatched sha512 is refused"
 FAKE_BODY=( ["latest-linux.yml"]=$'version: 1\n' )
-verify_streamhub "$vd/app" v1 >/dev/null 2>&1 && fail "StreamHub: a yml with no sha512 is refused" || pass "StreamHub: a yml with no sha512 is refused"
+verify_electron_sha512 "$vd/app" v1 owner/repo >/dev/null 2>&1 && fail "StreamHub: a yml with no sha512 is refused" || pass "StreamHub: a yml with no sha512 is refused"
 FAKE_BODY=()
-verify_streamhub "$vd/app" v1 >/dev/null 2>&1 && fail "StreamHub: an unfetchable yml is refused" || pass "StreamHub: an unfetchable yml is refused"
+verify_electron_sha512 "$vd/app" v1 owner/repo >/dev/null 2>&1 && fail "StreamHub: an unfetchable yml is refused" || pass "StreamHub: an unfetchable yml is refused"
 
 # GAMMA GUI / LoreRim: the API digest.
 verify_sha256_digest "$vd/app" "$PAYLOAD_SHA" >/dev/null 2>&1 && pass "sha256 digest: a match verifies" || fail "sha256 digest: a match verifies"
@@ -1240,7 +1241,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     check_contains "$app: has [Desktop Entry] header" "[Desktop Entry]" "$content"
     check_contains "$app: Type=Application" "Type=Application" "$content"
     check_contains "$app: Exec points at the AppImage" "Exec=/home/user/.local/bin/$app.AppImage" "$content"
-    check_contains "$app: Icon uses an absolute path" "Icon=/home/user/.local/share/$app/icon.png" "$content"
+    check_contains "$app: Icon uses an absolute path" "Icon=/home/user/.local/share/$app/icon.$APP_ICON_EXT" "$content"
     # A drift here brings back the duplicate-taskbar-icon problem.
     check_contains "$app: StartupWMClass is the window's class" "StartupWMClass=${AI_EXPECT_WM[$app]}" "$content"
     if have desktop-file-validate; then
@@ -1946,7 +1947,7 @@ after="$(find "$fake_home" | sort)"
 check_eq "--dry-run exits 0" "0" "$rc"
 check_eq "--dry-run creates no files in HOME" "$before" "$after"
 check_contains "--dry-run announces itself" "DRY RUN" "$out"
-check_contains "--dry-run would install packages" "[dry-run] sudo pacman -S --needed" "$out"
+check_contains "--dry-run would upgrade and install in one transaction" "[dry-run] sudo pacman -Syu --needed" "$out"
 check_contains "--dry-run never invokes sudo" "no sudo needed" "$out"
 
 # A dry run must not leave a half-downloaded AppImage anywhere.
@@ -1985,7 +1986,7 @@ check_contains "Dropbox uses Omarchy's own installer" "omarchy-install-service-d
 repair_json="$tmp/repair-release.json"
 python - "$repair_json" <<'PY'
 import json, sys
-names = ['StreamHub.AppImage',
+names = ['Vesktop-1.AppImage', 'StreamHub.AppImage',
          'StalkerGammaGui-x86_64.AppImage', 'LorerimAutoinstall-x86_64.AppImage',
          'WowWotlkAutoinstall-x86_64.AppImage', 'Music.AI.Player_1_amd64.AppImage',
          'Kvistcode_1_amd64.AppImage',
@@ -1995,7 +1996,7 @@ with open(sys.argv[1], 'w') as f:
         {'name': n, 'browser_download_url': 'https://example.invalid/download/v1/' + n}
         for n in names]}, f, indent=2)
 PY
-for app in streamhub gammagui lorerim wotlk musicai kvistcode; do
+for app in vesktop streamhub gammagui lorerim wotlk musicai kvistcode; do
     repair_case="$tmp/repair-$app"
     mkdir -p "$repair_case/data"
     touch "$repair_case/app.AppImage"
@@ -2134,6 +2135,27 @@ nas_run_fixture 1 > "$tmp/nas-integration-dry.log" 2>&1; rc=$?
 check_eq "NAS dry-run completes" 0 "$rc"
 check_eq "NAS dry-run changes no files or privileged-command log" "$before" \
     "$(find "$nas_case" -type f -exec sha256sum {} + | sort)"
+
+# ── Vesktop: the old package goes once the AppImage is in ──────────────────────
+group "Vesktop package retirement"
+# vesktop-bin provides "vesktop", so `pacman -Q vesktop` would match it too;
+# only exact installed names may be removed.
+out="$( DRY_RUN=0; VESKTOP_APPIMAGE="$tmp/vesk.AppImage"; touch "$VESKTOP_APPIMAGE"
+        pacman() { [[ "$1" == -Qq ]] && printf 'foo\nvesktop-bin\n'; return 0; }
+        sudo() { echo "MOCK_SUDO $*"; }
+        retire_vesktop_packages 2>&1 )"
+check_contains "the AUR vesktop-bin is removed" "MOCK_SUDO pacman -R --noconfirm vesktop-bin" "$out"
+if grep -q 'vesktop-bin vesktop' <<<"$out"; then
+    fail "a provided name is not treated as an installed package" "$out"
+else
+    pass "a provided name is not treated as an installed package"
+fi
+out="$( DRY_RUN=0; VESKTOP_APPIMAGE="$tmp/no-such.AppImage"
+        pacman() { [[ "$1" == -Qq ]] && printf 'vesktop-bin\n'; return 0; }
+        sudo() { echo UNEXPECTED_SUDO; }
+        retire_vesktop_packages 2>&1 )"
+[[ "$out" != *UNEXPECTED_SUDO* ]] && pass "the package stays until the AppImage is installed" \
+    || fail "the package stays until the AppImage is installed" "$out"
 
 # ── second review pass ────────────────────────────────────────────────────────
 group "Second review pass"

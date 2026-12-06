@@ -1,4 +1,0 @@
-# Omarchy and plain Arch only: install with yay or paru, adding no repository.
-# Native CachyOS uses pacman-cachyos.txt instead.
-brave-origin-bin            # Brave Origin, maintained by Brave
-vesktop-bin                 # Vesktop upstream binary release
