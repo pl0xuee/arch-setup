@@ -1977,14 +1977,21 @@ smb_ask() {
     # -g is the parseable form (Disk|Name|Comment). Shares ending in $ are the
     # administrative ones every Windows box exports — ADMIN$, IPC$, C$ and
     # friends — which are not what anyone means by "my shares".
+    # stderr is kept so a failure can say why (NT_STATUS_LOGON_FAILURE and the
+    # like) instead of leaving the user to guess between address and password.
+    local listing why
+    listing=$(sudo smbclient -L "//$host" -A "$SMB_CREDS" -g 2>&1 || true)
     while IFS='|' read -r kind name _; do
         [[ "$kind" == "Disk" ]] || continue
         [[ "$name" == *'$' ]] && continue
         found+=("$name")
-    done < <(sudo smbclient -L "//$host" -A "$SMB_CREDS" -g 2>/dev/null || true)
+    done <<< "$listing"
 
     if [[ ${#found[@]} -eq 0 ]]; then
-        warn "no shares readable on //$host as $user — check the address and password"
+        why=$(grep -o 'NT_STATUS_[A-Z_]*' <<< "$listing" | head -n1)
+        warn "no shares readable on //$host as $user${why:+ ($why)} — check the address and password"
+        [[ "$why" == NT_STATUS_LOGON_FAILURE ]] &&
+            info "  a Samba server keeps its own passwords: on it, run 'sudo smbpasswd -a $user'"
         report "Network shares" "FAILED (no shares listed on //$host)"
         return 1
     fi
