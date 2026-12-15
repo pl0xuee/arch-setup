@@ -17,6 +17,7 @@ Safe to re-run — a second run is a no-op.
 ./install.sh --dry-run             # show what it would do, change nothing
 ./install.sh --only config         # just the desktop/Brave config
 ./install.sh --only omarchy        # just the Omarchy bar, theme and Hyprland rules
+./install.sh --only poe2pricer     # just the Path of Exile 2 price checker (Omarchy)
 ./install.sh --desktop omarchy     # force the desktop instead of detecting it
 ./tests/run.sh                     # 650+ tests, no VM needed
 ```
@@ -55,6 +56,7 @@ What that changes:
 | Bar, theme, wallpaper, Hyprland rules, monitors | skipped — no omarchy-shell | ✅ — see [The Omarchy desktop](#the-omarchy-desktop) |
 | Brave Origin | ✅ — native CachyOS repos | ✅ — the Omarchy repo |
 | Vesktop | ✅ — upstream AppImage | ✅ — upstream AppImage |
+| [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) (PoE2 price checker) | skipped — Hyprland-only | ✅ — see [poe2-pricer](#poe2-pricer) |
 | CachyOS gaming packages | ✅ — on native CachyOS | skipped — Omarchy defaults |
 
 Nothing here fails the run. A skipped step says why, and the summary at the end
@@ -88,6 +90,25 @@ native CachyOS install stop the package step before it changes anything.
 Nothing under `/usr/share/omarchy` is touched, and no Omarchy plugin is cloned
 or patched: `omarchy update` owns that code, and a cloned bar runs with fewer
 privileges than the built-in one.
+
+## poe2-pricer
+
+On Omarchy, the [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) Path of
+Exile 2 price checker is installed from its latest GitHub release: the x86_64
+tarball, checked against the release's `.sha256` file and the API's digest
+before anything is unpacked, with the binary put at `~/.local/bin/poe2-pricer`.
+Its overlay needs `gtk4` and `gtk4-layer-shell`, which come from
+`packages/pacman-omarchy.txt`.
+
+The daemon runs as a systemd user unit, `~/.config/systemd/user/poe2-pricer.service`,
+started with the graphical session. `poe2-pricer setup` then writes the Hyprland
+binds (`~/.config/hypr/poe2-pricer.lua`, loaded from `hyprland.lua`) and, since
+the unit is enabled, leaves its own autostart out. In game (Windowed Fullscreen),
+hover an item and press **Ctrl+D**; **Ctrl+Alt+D** opens the details view.
+
+There's no self-updater: a re-run installs a newer release, runs `setup` again
+for any new binds and restarts the daemon. `~/.config/poe2-pricer/config.toml`
+is the app's own and is never touched here.
 
 ## Network shares
 

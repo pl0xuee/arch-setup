@@ -117,7 +117,7 @@ else
 fi
 
 mapfile -t om < <(read_list "$REPO_ROOT/packages/pacman-omarchy.txt")
-check_eq "pacman-omarchy.txt parses to the Proton CLI" "proton-vpn-cli" "${om[*]}"
+check_eq "pacman-omarchy.txt parses to the Proton CLI and poe2-pricer's GTK libraries" "proton-vpn-cli gtk4 gtk4-layer-shell" "${om[*]}"
 if printf '%s\n' "${real[@]}" | grep -qx 'proton-vpn-gtk-app\|proton-vpn-cli'; then
     fail "no Proton client is in the shared list" "it belongs to the Omarchy-only Proton for Omarchy widget"
 else
@@ -1429,6 +1429,167 @@ if [[ -n "$sh_rel" ]]; then
         || fail "streamhub: release publishes a base64 sha512" "got ${#sha} chars: ${sha:0:20}..."
 fi
 
+# ── poe2-pricer ───────────────────────────────────────────────────────────────
+# A tarball with a .sha256 beside it rather than an AppImage, so it has its own
+# installer. Pushed through the real install_poe2pricer under the script's real
+# flags, against a real tarball whose "binary" logs how it is called.
+group "poe2-pricer"
+
+PP_VER="1.0.0"
+PP_ASSET="poe2-pricer-$PP_VER-x86_64-linux.tar.gz"
+
+# pp_fixture DIR [SUMS_SHA] [API_DIGEST] [NO_SUMS] — builds DIR/$PP_ASSET and
+# DIR/release.json. The .sha256 line and the API digest default to the real hash.
+pp_fixture() {
+    local d="$1" root="$1/src/poe2-pricer-$PP_VER-x86_64-linux"
+    mkdir -p "$root"
+    cat > "$root/poe2-pricer" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/poe2-calls.log"
+if [ "$1" = setup ]; then mkdir -p "$HOME/.config/hypr" && : > "$HOME/.config/hypr/poe2-pricer.lua"; fi
+SH
+    chmod +x "$root/poe2-pricer"
+    printf 'unit\n' > "$root/poe2-pricer.service"
+    tar -czf "$d/$PP_ASSET" -C "$d/src" "poe2-pricer-$PP_VER-x86_64-linux"
+    local sha; sha="$(sha256sum "$d/$PP_ASSET" | awk '{print $1}')"
+    printf '%s  %s\n' "${2:-$sha}" "$PP_ASSET" > "$d/sums"
+    python - "$d/release.json" "$PP_ASSET" "${3:-$sha}" "${4:-}" <<'PY'
+import json, sys
+out, asset, digest, no_sums = sys.argv[1:5]
+# Decoys first, so a pattern that grabs the first near-match shows.
+names = ['PKGBUILD', 'poe2-pricer-1.0.0-aarch64-linux.tar.gz', asset + '.sha256', asset]
+if no_sums:
+    names.remove(asset + '.sha256')
+def entry(n):
+    e = {'name': n, 'browser_download_url': 'https://example.invalid/download/v1.0.0/' + n}
+    if n == asset:
+        e['digest'] = 'sha256:' + digest
+    return e
+json.dump({'tag_name': 'v1.0.0', 'assets': [entry(n) for n in names]}, open(out, 'w'), indent=2)
+PY
+}
+
+# pp_install DIR — run install_poe2pricer against the fixture in DIR, with HOME
+# at DIR/home. Knobs, as env: PP_DESKTOP (default omarchy), PP_SESSION=1 for a
+# running graphical session, PP_ACTIVE=1 for a daemon already running.
+pp_install() {
+    local c="$1"
+    (   set -euo pipefail
+        HOME="$c/home"; DRY_RUN=0; DESKTOP="${PP_DESKTOP:-omarchy}"
+        BIN_DIR="$HOME/.local/bin"; POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
+        POE2PRICER_DIR="$HOME/.local/share/poe2-pricer"
+        POE2PRICER_UNIT="$HOME/.config/systemd/user/poe2-pricer.service"
+        github_api_raw() { cat "$c/release.json"; printf '\n200'; }
+        curl() {
+            local a out="" url=""
+            while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+            printf '%s\n' "$url" >> "$c/curl.log"
+            case "$url" in
+                */download/v1.0.0/"$PP_ASSET")        cp "$c/$PP_ASSET" "$out" ;;
+                */download/v1.0.0/"$PP_ASSET".sha256) [[ -n "$out" ]] && cp "$c/sums" "$out" || cat "$c/sums" ;;
+                *) return 22 ;;
+            esac
+        }
+        pacman() { return 0; }
+        systemctl() {
+            printf '%s\n' "$*" >> "$c/systemctl.log"
+            case "$*" in
+                *is-active*graphical-session.target) [[ "${PP_SESSION:-0}" == 1 ]] ;;
+                *is-active*poe2-pricer.service)      [[ "${PP_ACTIVE:-0}" == 1 ]] ;;
+                *is-enabled*) [[ -f "$c/enabled" ]] ;;
+                *" enable "*) : > "$c/enabled" ;;
+                *) return 0 ;;
+            esac
+        }
+        install_poe2pricer
+    )
+}
+
+pp="$tmp/pp-fresh"; mkdir -p "$pp/home"; pp_fixture "$pp"
+out="$(pp_install "$pp" 2>&1)"; rc=$?
+check_eq "fresh install exits 0" "0" "$rc"
+[[ -x "$pp/home/.local/bin/poe2-pricer" ]] && pass "the binary lands in ~/.local/bin, executable" || fail "the binary lands in ~/.local/bin, executable" "$out"
+check_eq "the version is stamped" "v1.0.0" "$(cat "$pp/home/.local/share/poe2-pricer/.version" 2>/dev/null)"
+if grep -q 'aarch64' "$pp/curl.log"; then fail "downloads the x86_64 tarball, not a near-match" "$(cat "$pp/curl.log")"; else pass "downloads the x86_64 tarball, not a near-match"; fi
+check_contains "the unit runs the installed binary" "ExecStart=$pp/home/.local/bin/poe2-pricer daemon" "$(cat "$pp/home/.config/systemd/user/poe2-pricer.service" 2>/dev/null)"
+check_contains "the unit is enabled" "--user enable poe2-pricer.service" "$(cat "$pp/systemctl.log")"
+# Enabled before setup runs, which is what makes setup leave its own autostart out.
+check_eq "setup runs once, after the unit is enabled" "setup" "$(cat "$pp/home/poe2-calls.log" 2>/dev/null)"
+[[ -z "$(find "$pp/home/.local/share/poe2-pricer" -name '.download.*')" ]] && pass "no download leftovers" || fail "no download leftovers"
+
+: > "$pp/curl.log"; : > "$pp/systemctl.log"
+out="$(pp_install "$pp" 2>&1)"; rc=$?
+check_eq "a re-run exits 0" "0" "$rc"
+check_contains "a re-run says it's already installed" "already installed" "$out"
+if grep -q "$PP_ASSET" "$pp/curl.log"; then fail "a re-run downloads nothing"; else pass "a re-run downloads nothing"; fi
+check_eq "a re-run doesn't run setup (and reload Hyprland) again" "setup" "$(cat "$pp/home/poe2-calls.log")"
+if grep -q -- '--user enable\|daemon-reload' "$pp/systemctl.log"; then fail "a re-run leaves the unit alone" "$(cat "$pp/systemctl.log")"; else pass "a re-run leaves the unit alone"; fi
+
+# A deleted snippet is repaired on a re-run, without a new download.
+rm -f "$pp/home/.config/hypr/poe2-pricer.lua"
+pp_install "$pp" >/dev/null 2>&1
+check_eq "a re-run puts back missing Hyprland binds" "2" "$(grep -c '^setup$' "$pp/home/poe2-calls.log")"
+
+# An update restarts a running daemon; an unchanged re-run doesn't touch it.
+: > "$pp/systemctl.log"
+PP_SESSION=1 PP_ACTIVE=1 pp_install "$pp" >/dev/null 2>&1
+if grep -q 'restart' "$pp/systemctl.log"; then fail "an unchanged re-run doesn't restart the daemon"; else pass "an unchanged re-run doesn't restart the daemon"; fi
+printf 'v0.9.0\n' > "$pp/home/.local/share/poe2-pricer/.version"
+PP_SESSION=1 PP_ACTIVE=1 pp_install "$pp" >/dev/null 2>&1
+check_contains "an update restarts the running daemon" "--user restart poe2-pricer.service" "$(cat "$pp/systemctl.log")"
+: > "$pp/systemctl.log"
+PP_SESSION=1 PP_ACTIVE=0 pp_install "$pp" >/dev/null 2>&1
+check_contains "a stopped daemon is started in a running session" "--user start poe2-pricer.service" "$(cat "$pp/systemctl.log")"
+
+# Every verification failure refuses the install and leaves nothing behind.
+pp_refused() { # desc, fixture args...
+    local desc="$1"; shift
+    local c="$tmp/pp-bad-$RANDOM"; mkdir -p "$c/home"; pp_fixture "$c" "$@"
+    local o; o="$(pp_install "$c" 2>&1)"; local r=$?
+    if [[ $r -ne 0 && ! -e "$c/home/.local/bin/poe2-pricer" && ! -e "$c/home/.local/bin/poe2-pricer.partial" ]]; then pass "$desc"; else fail "$desc" "rc=$r: $o"; fi
+}
+pp_refused "a .sha256 that doesn't match refuses the install" "$OTHER_SHA"
+pp_refused "an API digest that disagrees refuses the install" "" "$OTHER_SHA"
+pp_refused "a release without the .sha256 refuses the install" "" "" nosums
+
+pp="$tmp/pp-kde"; mkdir -p "$pp/home"; pp_fixture "$pp"
+out="$(PP_DESKTOP=kde pp_install "$pp" 2>&1)"; rc=$?
+check_eq "not Omarchy: exits 0" "0" "$rc"
+check_contains "not Omarchy: says why it skipped" "not Omarchy" "$out"
+[[ ! -e "$pp/curl.log" && ! -e "$pp/home/.local/bin/poe2-pricer" ]] && pass "not Omarchy: nothing fetched or installed" || fail "not Omarchy: nothing fetched or installed"
+
+out="$(HOME="$tmp/pp-only" GH_TOKEN="$(github_token)" bash "$SCRIPT" --only poe2pricer --desktop omarchy --dry-run 2>&1)"; rc=$?
+check_eq "--only poe2pricer is a valid step" "0" "$rc"
+check_contains "--only poe2pricer --dry-run would run setup" "poe2-pricer setup" "$out"
+[[ ! -e "$tmp/pp-only" ]] && pass "--only poe2pricer --dry-run writes nothing" || fail "--only poe2pricer --dry-run writes nothing" "$(find "$tmp/pp-only")"
+
+check_contains "gtk4-layer-shell is an Omarchy package" "gtk4-layer-shell" "$(read_list "$REPO_ROOT/packages/pacman-omarchy.txt")"
+
+# The contract with the real release: one asset matches, its .sha256 exists,
+# and the published tarball passes the installer's own check.
+pp_rel="$(live_release "$POE2PRICER_REPO")"
+if [[ -z "$pp_rel" ]]; then
+    printf '  %s·%s poe2-pricer: no published release (or rate-limited) — skipping live checks\n' "$DIM" "$RESET"
+else
+    matches="$(printf '%s' "$pp_rel" | grep -o "https://[^\"]*$POE2PRICER_ASSET_RE\"" | wc -l)"
+    check_eq "poe2-pricer: exactly one live asset matches the pattern" "1" "$matches"
+    url="$(release_asset_url "$pp_rel" "$POE2PRICER_ASSET_RE")"; asset="${url##*/}"
+    sums_url="$(release_asset_url "$pp_rel" "/download/[^\"]*/${asset//./\\.}\\.sha256")"
+    check_contains "poe2-pricer: the release publishes $asset.sha256" "$asset.sha256" "$sums_url"
+    dl="$(mktemp -d)"
+    if curl -fsSL "$url" -o "$dl/$asset" 2>/dev/null; then
+        verify_sha256sums "$dl/$asset" "$sums_url" "$(release_asset_digest "$pp_rel" "$asset")" "$asset" "$asset.sha256" >/dev/null 2>&1 \
+            && pass "poe2-pricer: the real release verifies through the installer's own check" \
+            || fail "poe2-pricer: the real release verifies through the installer's own check"
+        tar -tzf "$dl/$asset" 2>/dev/null | grep -qx "${asset%.tar.gz}/poe2-pricer" \
+            && pass "poe2-pricer: the tarball has the binary where the installer looks" \
+            || fail "poe2-pricer: the tarball has the binary where the installer looks"
+    else
+        printf '  %s·%s poe2-pricer: couldn'\''t download the release — skipping the live verify\n' "$DIM" "$RESET"
+    fi
+    rm -rf "$dl"
+fi
+
 # ── the Omarchy step ──────────────────────────────────────────────────────────
 group "Omarchy desktop step"
 
@@ -2161,7 +2322,7 @@ out="$( DRY_RUN=0; VESKTOP_APPIMAGE="$tmp/no-such.AppImage"
 group "Second review pass"
 
 # One step per `wanted` line in main(), plus the preflight.
-steps_in_script="$(( $(grep -c '^    wanted [a-z]* *&& ' "$SCRIPT") + 1 ))"
+steps_in_script="$(( $(grep -c '^    wanted [a-z0-9]* *&& ' "$SCRIPT") + 1 ))"
 check_eq "STEP_TOTAL counts every step main() runs" "$steps_in_script" "$STEP_TOTAL"
 
 # A plugin directory that is a git clone with no origin remote: git exits 2, and

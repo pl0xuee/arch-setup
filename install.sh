@@ -125,6 +125,24 @@ VESKTOP_REPO="Vencord/Vesktop"
 # Packages earlier runs installed Vesktop from: the AUR build and CachyOS's.
 VESKTOP_RETIRED_PKGS=(vesktop-bin vesktop)
 
+# poe2-pricer is a Path of Exile 2 price checker: a Rust/GTK4 daemon that draws a
+# layer-shell overlay over the game when a Hyprland hotkey fires, so it is
+# Omarchy-only. Not an AppImage: the release ships a tarball with the bare
+# binary (needing gtk4 and gtk4-layer-shell from pacman, see
+# packages/pacman-omarchy.txt) plus a <asset>.sha256 checksum file, which the
+# download is checked against together with the API's per-asset digest — the
+# same integrity-not-authenticity check WotLK gets. No self-updater; a re-run
+# picks up new releases through the version stamp. The daemon runs as a
+# systemd user unit (uwsm gives it the Hyprland environment), which also makes
+# `poe2-pricer setup` leave its own Hyprland autostart out, and lets an
+# update restart it.
+POE2PRICER_DIR="$HOME/.local/share/poe2-pricer"
+POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
+POE2PRICER_REPO="pl0xuee/poe2-pricer"
+POE2PRICER_ASSET_RE='/poe2-pricer-[0-9][0-9.]*-x86_64-linux\.tar\.gz'
+POE2PRICER_UNIT="$HOME/.config/systemd/user/poe2-pricer.service"
+POE2PRICER_DEPS=(gtk4 gtk4-layer-shell)
+
 # Armada was Kvistcode's old name; its repo now redirects to Kvistcode's. An
 # install an earlier run left behind is removed once Kvistcode is in place —
 # these are only the files this script wrote. The app's own data lives under
@@ -295,7 +313,7 @@ else
     BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; RESET=""
 fi
 STEP_N=0
-STEP_TOTAL=11    # preflight + 10 steps; recalculated below if --only is used
+STEP_TOTAL=12    # preflight + 11 steps; recalculated below if --only is used
 
 step() {
     STEP_N=$((STEP_N + 1))
@@ -615,7 +633,8 @@ Options:
   --dry-run       Print every command that would run, change nothing
   --only STEP     Run one step only:
                     packages | vesktop | streamhub | gammagui | lorerim
-                    wotlk | musicai | kvistcode | config | omarchy
+                    wotlk | musicai | kvistcode | poe2pricer | config
+                    omarchy
   --skip-upgrade  Don't run 'pacman -Syu' first (not recommended — see below)
   --desktop D     Force the desktop instead of detecting it:
                     kde | omarchy | other
@@ -625,6 +644,9 @@ Steps:
   config          Enables the LACT daemon and puts ~/.local/bin on PATH. Both
                   are needed for a working setup, so they run by default —
                   there is nothing to do by hand after this script.
+  poe2pricer      The poe2-pricer Path of Exile 2 price checker (Ctrl+D over an
+                  item in the game), its daemon as a systemd user unit and its
+                  Hyprland binds. Skipped on any desktop but Omarchy.
   omarchy         The Omarchy desktop: shell text size, bar layout and widgets,
                   the stock bar (retiring the old island clone), Dropbox, theme and wallpaper, Hyprland
                   window rules, monitors and flat mouse acceleration. Skipped on any other
@@ -655,7 +677,7 @@ while [[ $# -gt 0 ]]; do
         # Guard the arg count first: `shift 2` with only one argument left
         # returns non-zero, and set -e would then exit silently — no usage, no
         # error, nothing. `./install.sh --only` would just print nothing and fail.
-        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy)"
+        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | poe2pricer | config | omarchy)"
                         ONLY="$2"; shift 2 ;;
         --skip-upgrade) SKIP_UPGRADE=1; shift ;;
         # Same arg-count guard as --only, for the same reason: `shift 2` with
@@ -670,8 +692,8 @@ done
 
 if [[ -n "$ONLY" ]]; then
     case "$ONLY" in
-        packages|vesktop|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|config|omarchy) ;;
-        *) die "--only takes: packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | config | omarchy" ;;
+        packages|vesktop|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|poe2pricer|config|omarchy) ;;
+        *) die "--only takes: packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | poe2pricer | config | omarchy" ;;
     esac
 fi
 if [[ -n "$DESKTOP_FORCED" ]]; then
@@ -1715,6 +1737,191 @@ verify_sha256sums() {
     warn "  expected: $expected"
     warn "  got:      $actual"
     return 1
+}
+
+# ── poe2-pricer ───────────────────────────────────────────────────────────────
+#
+# A tarball, not an AppImage, and no launcher: the binary goes to ~/.local/bin,
+# the daemon runs as a systemd user unit, and `poe2-pricer setup` writes the
+# Hyprland binds. See the POE2PRICER_* constants for the why.
+install_poe2pricer() {
+    step "poe2-pricer"
+
+    if [[ "$DESKTOP" != omarchy ]]; then
+        skip "not Omarchy ($(desktop_label)) — poe2-pricer is a Hyprland overlay"
+        report "poe2-pricer" "SKIPPED (not Omarchy — $(desktop_label))"
+        return 0
+    fi
+
+    poe2pricer_deps
+
+    local stamp="$POE2PRICER_DIR/.version"
+    local release http tag url asset sums_url digest
+
+    info "Checking latest release..."
+    release="$(github_api_raw "https://api.github.com/repos/$POE2PRICER_REPO/releases/latest")"
+    http="${release##*$'\n'}"
+    release="${release%$'\n'*}"
+    [[ "$http" == 200 ]] || die "$(github_api_diagnose "$http" "$release" "$(github_had_token)")"
+
+    tag="$(release_tag "$release")"
+    url="$(release_asset_url "$release" "$POE2PRICER_ASSET_RE")"
+    [[ -n "$tag" ]] || die "couldn't read a tag from the latest release."
+    [[ -n "$url" ]] || die "no poe2-pricer x86_64 tarball in release $tag."
+    asset="${url##*/}"
+    # Anchored on /download/ so this can only match a release asset URL.
+    sums_url="$(release_asset_url "$release" "/download/[^\"]*/${asset//./\\.}\\.sha256")"
+    digest="$(release_asset_digest "$release" "$asset")"
+
+    local fresh=0
+    if [[ -x "$POE2PRICER_BIN" && -f "$stamp" ]] && [[ "$(cat "$stamp")" == "$tag" ]]; then
+        skip "poe2-pricer $tag already installed (no self-updater — a re-run picks up new releases)"
+    elif [[ $DRY_RUN -eq 1 ]]; then
+        run curl -fL --progress-bar -o "$POE2PRICER_DIR/$asset" "$url"
+        run "verify sha256 against the release's $asset.sha256"
+        run tar -xzf "$POE2PRICER_DIR/$asset"
+        run install -m755 poe2-pricer "$POE2PRICER_BIN"
+        run "stamp version $tag"
+        fresh=1
+    else
+        run mkdir -p "$BIN_DIR" "$POE2PRICER_DIR"
+        info "Downloading poe2-pricer $tag..."
+        local work; work="$(mktemp -d "$POE2PRICER_DIR/.download.XXXXXX")"
+        curl -fL --progress-bar -o "$work/$asset" "$url" \
+            || { rm -rf "$work"; die "download failed."; }
+
+        # Verified before anything is unpacked, let alone made executable.
+        verify_sha256sums "$work/$asset" "$sums_url" "$digest" "$asset" "$asset.sha256" \
+            || { rm -rf "$work"; die "poe2-pricer download could not be verified — refusing to install it."; }
+
+        # Only the binary is taken out, by its exact path in the archive.
+        local member="${asset%.tar.gz}/poe2-pricer"
+        tar -xzf "$work/$asset" -C "$work" "$member" 2>/dev/null && [[ -f "$work/$member" ]] \
+            || { rm -rf "$work"; die "no $member in $asset."; }
+
+        # Beside the target, then renamed over it: a running daemon keeps its
+        # old inode, and an interrupted copy never replaces a working binary.
+        install -m755 "$work/$member" "$POE2PRICER_BIN.partial" \
+            && mv -f "$POE2PRICER_BIN.partial" "$POE2PRICER_BIN" \
+            || { rm -rf "$work" "$POE2PRICER_BIN.partial"; die "couldn't install $POE2PRICER_BIN."; }
+        rm -rf "$work"
+        printf '%s\n' "$tag" > "$stamp"
+        ok "poe2-pricer $tag installed to $POE2PRICER_BIN"
+        fresh=1
+    fi
+
+    poe2pricer_service "$fresh"
+    poe2pricer_setup "$fresh"
+
+    if [[ $fresh -eq 1 ]]; then
+        report "poe2-pricer" "$tag (prebuilt binary) → $POE2PRICER_BIN"
+    else
+        report "poe2-pricer" "$tag already installed"
+    fi
+    return 0
+}
+
+# gtk4 and gtk4-layer-shell are in packages/pacman-omarchy.txt, so the packages
+# step brings them in; this only fires under `--only poe2pricer` without them.
+poe2pricer_deps() {
+    local missing=() p
+    for p in "${POE2PRICER_DEPS[@]}"; do
+        pacman -Qq "$p" >/dev/null 2>&1 || missing+=("$p")
+    done
+    [[ ${#missing[@]} -gt 0 ]] || return 0
+    info "Installing ${missing[*]} (poe2-pricer's overlay needs them)..."
+    run sudo pacman -S --needed --noconfirm "${missing[@]}" \
+        || warn "couldn't install ${missing[*]} — the poe2-pricer overlay won't start without them"
+}
+
+# The packaged unit with ExecStart pointed at our binary. Rewritten only when it
+# differs; enabled always; (re)started only inside a running graphical session,
+# because outside one the Hyprland environment it needs isn't there yet and
+# graphical-session.target starts it at the next login anyway.
+#   $1  1 when the binary was just installed or updated (restart a running one)
+poe2pricer_service() {
+    local fresh="$1" unit
+    unit="$(cat <<EOF
+# Written by arch-setup (install.sh). Rewritten on every run; edit there.
+[Unit]
+Description=poe2-pricer Path of Exile 2 price checker daemon
+Documentation=https://github.com/$POE2PRICER_REPO
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=$POE2PRICER_BIN daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+)"
+    if ! have systemctl; then
+        warn "no systemctl — the poe2-pricer daemon isn't set up to start; run \`poe2-pricer daemon\` yourself"
+        return 0
+    fi
+
+    if [[ $DRY_RUN -eq 1 ]]; then
+        [[ -f "$POE2PRICER_UNIT" && "$(cat "$POE2PRICER_UNIT")" == "$unit" ]] \
+            || run "write $POE2PRICER_UNIT"
+        run systemctl --user enable poe2-pricer.service
+        return 0
+    fi
+
+    if [[ ! -f "$POE2PRICER_UNIT" || "$(cat "$POE2PRICER_UNIT")" != "$unit" ]]; then
+        mkdir -p "${POE2PRICER_UNIT%/*}"
+        printf '%s\n' "$unit" > "$POE2PRICER_UNIT"
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        fresh=1
+    fi
+    systemctl --user --quiet is-enabled poe2-pricer.service 2>/dev/null \
+        || systemctl --user enable poe2-pricer.service >/dev/null 2>&1 \
+        || { warn "couldn't enable poe2-pricer.service — start the daemon with \`poe2-pricer daemon\`"; return 0; }
+
+    if ! systemctl --user --quiet is-active graphical-session.target 2>/dev/null; then
+        info "  no graphical session here — the daemon starts at next login"
+    elif systemctl --user --quiet is-active poe2-pricer.service 2>/dev/null; then
+        if [[ $fresh -eq 1 ]]; then
+            systemctl --user restart poe2-pricer.service >/dev/null 2>&1 \
+                && ok "daemon restarted on the new version" \
+                || warn "couldn't restart poe2-pricer.service — it runs the old version until next login"
+        fi
+    else
+        systemctl --user start poe2-pricer.service >/dev/null 2>&1 \
+            && ok "daemon started (poe2-pricer.service)" \
+            || warn "poe2-pricer.service didn't start — see: journalctl --user -u poe2-pricer"
+    fi
+    ok "daemon runs from poe2-pricer.service at every login"
+    return 0
+}
+
+# `poe2-pricer setup` writes the Hyprland binds and loads them from
+# hyprland.lua (or .conf). It is idempotent, but it reloads Hyprland, so it runs
+# only after an install or update (a new version may bring new binds) or when
+# neither snippet is there. With the unit enabled it leaves its own autostart out.
+#   $1  1 when the binary was just installed or updated
+poe2pricer_setup() {
+    local fresh="$1" hypr="$HOME/.config/hypr"
+    if [[ $fresh -eq 0 && ( -f "$hypr/poe2-pricer.lua" || -f "$hypr/poe2-pricer.conf" ) ]]; then
+        skip "Hyprland binds already in place"
+        return 0
+    fi
+    if [[ $DRY_RUN -eq 1 ]]; then
+        run "$POE2PRICER_BIN" setup
+        return 0
+    fi
+    local out
+    if out="$("$POE2PRICER_BIN" setup </dev/null 2>&1)"; then
+        ok "Hyprland binds written (Ctrl+D prices the item under the cursor)"
+    else
+        warn "\`poe2-pricer setup\` failed — run it yourself to add the Hyprland binds: ${out##*$'\n'}"
+    fi
+    return 0
 }
 
 # ── 8. system config ──────────────────────────────────────────────────────────
@@ -3467,6 +3674,7 @@ main() {
     wanted wotlk        && install_wotlk
     wanted musicai      && install_musicai
     wanted kvistcode    && install_kvistcode
+    wanted poe2pricer   && install_poe2pricer
     wanted config       && configure_system
     wanted omarchy      && configure_omarchy
 
@@ -3508,6 +3716,9 @@ main() {
     printf '    %sWowWotlkAutoinstall.AppImage%s  one-click WoW 3.3.5a client install\n' "$BOLD" "$RESET"
     printf '    %sMusicAIPlayer.AppImage%s  music for long coding sessions (YouTube import, ACE-Step)\n' "$BOLD" "$RESET"
     printf '    %skvistcode%s             Claude, Codex, Grok, local and ACP agents side by side\n' "$BOLD" "$RESET"
+    if [[ "$DESKTOP" == omarchy ]]; then
+        printf '    %sCtrl+D%s                price the Path of Exile 2 item under the cursor (poe2-pricer)\n' "$BOLD" "$RESET"
+    fi
     printf '    %s(or find everything in the app menu)%s\n\n' "$DIM" "$RESET"
 }
 
