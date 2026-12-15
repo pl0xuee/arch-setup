@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Prepare NAS fstab entries and GTK folder bookmarks without mounting shares."""
+"""Prepare NAS fstab entries and GTK and Folio folder bookmarks without mounting shares."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -90,6 +91,30 @@ def render_bookmarks(text, mountpoint, label):
     return text + sep + f'{uri} {label}\n'
 
 
+def render_folio_bookmarks(text, mountpoint, label):
+    """Pin mountpoint in Folio, whose sidebar reads ~/.config/folio/bookmarks.json
+    (a list of {"label", "uri"}) and never the GTK bookmarks file."""
+    if not mountpoint.startswith('/'):
+        raise ValueError('bookmark target must be absolute')
+    target = os.path.normpath(mountpoint)
+    try:
+        entries = json.loads(text) if text.strip() else []
+    except json.JSONDecodeError as error:
+        raise ValueError(f'Folio bookmarks are not valid JSON: {error}') from None
+    if not isinstance(entries, list):
+        raise ValueError('Folio bookmarks are not a list')
+    for entry in entries:
+        if not (isinstance(entry, dict) and isinstance(entry.get('uri'), str)):
+            continue
+        uri = urlsplit(entry['uri'])
+        if (uri.scheme == 'file' and uri.netloc in ('', 'localhost')
+                and os.path.normpath(unquote(uri.path)) == target):
+            return text  # Keep the user's existing label and position.
+    entries.append({'label': label.replace('\n', ' ').replace('\r', ' '),
+                    'uri': Path(target).as_uri()})
+    return json.dumps(entries, indent=4) + '\n'
+
+
 def write_if_changed(path, content, dry_run=False):
     path = Path(path).resolve()
     original = path.read_text() if path.exists() else ''
@@ -128,7 +153,10 @@ def main():
     bookmarks = sub.add_parser('bookmark')
     for arg in ('path', 'mountpoint', 'label'):
         bookmarks.add_argument(arg)
-    for command in (fstab, bookmarks):
+    folio = sub.add_parser('folio-bookmark')
+    for arg in ('path', 'mountpoint', 'label'):
+        folio.add_argument(arg)
+    for command in (fstab, bookmarks, folio):
         command.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     path = Path(args.path)
@@ -136,6 +164,8 @@ def main():
         text = path.read_text() if path.exists() else ''
         if args.command == 'fstab':
             content = render_fstab(text, args.source, args.mountpoint, args.credentials, args.defaults)
+        elif args.command == 'folio-bookmark':
+            content = render_folio_bookmarks(text, args.mountpoint, args.label)
         else:
             content = render_bookmarks(text, args.mountpoint, args.label)
         changed = write_if_changed(path, content, args.dry_run)

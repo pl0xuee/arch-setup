@@ -2089,6 +2089,7 @@ configure_network_shares() {
     have systemd-escape || { warn "systemd-escape is missing — network shares skipped"; return 0; }
 
     local entry share mp src unit ready=0
+    local folio_bookmarks="${XDG_CONFIG_HOME:-$HOME/.config}/folio/bookmarks.json"
     local -a configured=()
     for entry in "${SMB_SHARES[@]}"; do
         share="${entry%%:*}"
@@ -2137,6 +2138,17 @@ configure_network_shares() {
             # Deliberately unprivileged: these are the desktop user's bookmarks.
             python "$helper" bookmark "$HOME/.config/gtk-3.0/bookmarks" "$mp" "$share" \
                 || warn "couldn't add the bookmark for $mp"
+        fi
+        # Folio, Omarchy's file manager, keeps its own pins and ignores the GTK
+        # file, so the shares go there too wherever Folio is installed.
+        if have folio || [[ -e "$folio_bookmarks" ]]; then
+            if [[ $DRY_RUN -eq 1 ]]; then
+                python "$helper" folio-bookmark "$folio_bookmarks" "$mp" "$share" --dry-run \
+                    || warn "couldn't prepare the Folio pin for $mp"
+            else
+                python "$helper" folio-bookmark "$folio_bookmarks" "$mp" "$share" \
+                    || warn "couldn't pin $mp in Folio"
+            fi
         fi
     done
 

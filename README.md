@@ -145,7 +145,12 @@ in [NAS-MOUNT-HANDOFF.md](NAS-MOUNT-HANDOFF.md). Credentials remain root-owned
 and mode `0600`; no active share is forcibly unmounted.
 
 Bookmarks are added to the desktop user's `~/.config/gtk-3.0/bookmarks` by URI,
-preserving custom labels and unrelated entries. Reruns migrate matching older
+preserving custom labels and unrelated entries. Folio, Omarchy's file manager,
+ignores that file and keeps its own pins, so wherever Folio is installed the
+shares are also pinned in `~/.config/folio/bookmarks.json`, under the same
+rules. If a login fails, the warning names the server's reason; a Samba
+server keeps its own passwords, so a fresh one needs `smbpasswd -a <user>`
+before any account can list its shares. Reruns migrate matching older
 fstab entries only when their source, mount point and credentials path match.
 They replace `x-gvfs-show`, add automounting, and preserve existing permission,
 protocol and idle-timeout settings. The ignored CIFS `device-timeout` option is

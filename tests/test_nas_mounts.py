@@ -120,5 +120,21 @@ class NasConfigurationTests(unittest.TestCase):
             self.assertEqual(os.getgid(), path.stat().st_gid)
 
 
+    def test_folio_pins_append_once_and_keep_existing(self):
+        import json
+        original = json.dumps([{'label': 'Mine', 'uri': 'file:///mnt/MoreStorage/'},
+                               {'label': 'Videos', 'uri': 'file:///home/u/Videos'}], indent=4) + '\n'
+        self.assertEqual(nas.render_folio_bookmarks(original, '/mnt/MoreStorage', 'More Storage'), original)
+        result = nas.render_folio_bookmarks(original, '/mnt/Storage', 'Storage')
+        entries = json.loads(result)
+        self.assertEqual(entries[:2], json.loads(original))
+        self.assertEqual(entries[2], {'label': 'Storage', 'uri': 'file:///mnt/Storage'})
+        self.assertEqual(result, nas.render_folio_bookmarks(result, '/mnt/Storage', 'Storage'))
+        fresh = json.loads(nas.render_folio_bookmarks('', '/mnt/More Storage', 'More Storage'))
+        self.assertEqual(fresh, [{'label': 'More Storage', 'uri': 'file:///mnt/More%20Storage'}])
+        for bad in ('{"a": 1}', 'not json'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                nas.render_folio_bookmarks(bad, '/mnt/Storage', 'Storage')
+
 if __name__ == '__main__':
     unittest.main()
