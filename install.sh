@@ -125,17 +125,17 @@ VESKTOP_REPO="Vencord/Vesktop"
 # Packages earlier runs installed Vesktop from: the AUR build and CachyOS's.
 VESKTOP_RETIRED_PKGS=(vesktop-bin vesktop)
 
-# poe2-pricer is a Path of Exile 2 price checker: a Rust/GTK4 daemon that draws a
+# poe2-pricer is a Path of Exile 2 price checker: a Rust/GTK4 app that draws a
 # layer-shell overlay over the game when a Hyprland hotkey fires, so it is
 # Omarchy-only. Not an AppImage: the release ships a tarball with the bare
 # binary (needing gtk4 and gtk4-layer-shell from pacman, see
 # packages/pacman-omarchy.txt) plus a <asset>.sha256 checksum file, which the
 # download is checked against together with the API's per-asset digest — the
 # same integrity-not-authenticity check WotLK gets. No self-updater; a re-run
-# picks up new releases through the version stamp. The daemon runs as a
-# systemd user unit (uwsm gives it the Hyprland environment), which also makes
-# `poe2-pricer setup` leave its own Hyprland autostart out, and lets an
-# update restart it.
+# picks up new releases through the version stamp. Since v0.3.0 it starts from
+# the app launcher (`poe2-pricer app`) and stops when its window closes, with
+# `poe2-pricer setup` writing the Hyprland binds, launcher entry and icon.
+# POE2PRICER_UNIT is only kept to retire the systemd unit earlier runs wrote.
 POE2PRICER_DIR="$HOME/.local/share/poe2-pricer"
 POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
 POE2PRICER_REPO="pl0xuee/poe2-pricer"
@@ -645,8 +645,8 @@ Steps:
                   are needed for a working setup, so they run by default —
                   there is nothing to do by hand after this script.
   poe2pricer      The poe2-pricer Path of Exile 2 price checker (Ctrl+D over an
-                  item in the game), its daemon as a systemd user unit and its
-                  Hyprland binds. Skipped on any desktop but Omarchy.
+                  item in the game), its app launcher entry and its Hyprland
+                  binds. Skipped on any desktop but Omarchy.
   omarchy         The Omarchy desktop: shell text size, bar layout and widgets,
                   the stock bar (retiring the old island clone), Dropbox, theme and wallpaper, Hyprland
                   window rules, monitors and flat mouse acceleration. Skipped on any other
@@ -1741,9 +1741,9 @@ verify_sha256sums() {
 
 # ── poe2-pricer ───────────────────────────────────────────────────────────────
 #
-# A tarball, not an AppImage, and no launcher: the binary goes to ~/.local/bin,
-# the daemon runs as a systemd user unit, and `poe2-pricer setup` writes the
-# Hyprland binds. See the POE2PRICER_* constants for the why.
+# A tarball, not an AppImage: the binary goes to ~/.local/bin, and
+# `poe2-pricer setup` writes the Hyprland binds, app launcher entry and icon.
+# See the POE2PRICER_* constants for the why.
 install_poe2pricer() {
     step "poe2-pricer"
 
@@ -1810,7 +1810,7 @@ install_poe2pricer() {
         fresh=1
     fi
 
-    poe2pricer_service "$fresh"
+    poe2pricer_retire_service
     poe2pricer_setup "$fresh"
 
     if [[ $fresh -eq 1 ]]; then
@@ -1834,81 +1834,41 @@ poe2pricer_deps() {
         || warn "couldn't install ${missing[*]} — the poe2-pricer overlay won't start without them"
 }
 
-# The packaged unit with ExecStart pointed at our binary. Rewritten only when it
-# differs; enabled always; (re)started only inside a running graphical session,
-# because outside one the Hyprland environment it needs isn't there yet and
-# graphical-session.target starts it at the next login anyway.
-#   $1  1 when the binary was just installed or updated (restart a running one)
-poe2pricer_service() {
-    local fresh="$1" unit
-    unit="$(cat <<EOF
-# Written by arch-setup (install.sh). Rewritten on every run; edit there.
-[Unit]
-Description=poe2-pricer Path of Exile 2 price checker daemon
-Documentation=https://github.com/$POE2PRICER_REPO
-PartOf=graphical-session.target
-After=graphical-session.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
-
-[Service]
-Type=simple
-ExecStart=$POE2PRICER_BIN daemon
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=graphical-session.target
-EOF
-)"
-    if ! have systemctl; then
-        warn "no systemctl — the poe2-pricer daemon isn't set up to start; run \`poe2-pricer daemon\` yourself"
-        return 0
-    fi
+# Earlier runs ran the daemon at every login through a systemd user unit.
+# Since v0.3.0 poe2-pricer starts from the app launcher and stops when its
+# window closes, so retire the unit we wrote. A hand-written unit (without our
+# header) is left alone.
+poe2pricer_retire_service() {
+    [[ -f "$POE2PRICER_UNIT" ]] || return 0
+    grep -qF '# Written by arch-setup (install.sh).' "$POE2PRICER_UNIT" 2>/dev/null || return 0
 
     if [[ $DRY_RUN -eq 1 ]]; then
-        [[ -f "$POE2PRICER_UNIT" && "$(cat "$POE2PRICER_UNIT")" == "$unit" ]] \
-            || run "write $POE2PRICER_UNIT"
-        run systemctl --user enable poe2-pricer.service
+        have systemctl && run systemctl --user disable --now poe2-pricer.service
+        run rm -f "$POE2PRICER_UNIT"
+        have systemctl && run systemctl --user daemon-reload
         return 0
     fi
 
-    if [[ ! -f "$POE2PRICER_UNIT" || "$(cat "$POE2PRICER_UNIT")" != "$unit" ]]; then
-        mkdir -p "${POE2PRICER_UNIT%/*}"
-        printf '%s\n' "$unit" > "$POE2PRICER_UNIT"
+    if have systemctl; then
+        systemctl --user disable --now poe2-pricer.service >/dev/null 2>&1 || true
+    fi
+    rm -f "$POE2PRICER_UNIT"
+    if have systemctl; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
-        fresh=1
     fi
-    systemctl --user --quiet is-enabled poe2-pricer.service 2>/dev/null \
-        || systemctl --user enable poe2-pricer.service >/dev/null 2>&1 \
-        || { warn "couldn't enable poe2-pricer.service — start the daemon with \`poe2-pricer daemon\`"; return 0; }
-
-    if ! systemctl --user --quiet is-active graphical-session.target 2>/dev/null; then
-        info "  no graphical session here — the daemon starts at next login"
-    elif systemctl --user --quiet is-active poe2-pricer.service 2>/dev/null; then
-        if [[ $fresh -eq 1 ]]; then
-            systemctl --user restart poe2-pricer.service >/dev/null 2>&1 \
-                && ok "daemon restarted on the new version" \
-                || warn "couldn't restart poe2-pricer.service — it runs the old version until next login"
-        fi
-    else
-        systemctl --user start poe2-pricer.service >/dev/null 2>&1 \
-            && ok "daemon started (poe2-pricer.service)" \
-            || warn "poe2-pricer.service didn't start — see: journalctl --user -u poe2-pricer"
-    fi
-    ok "daemon runs from poe2-pricer.service at every login"
+    ok "removed old poe2-pricer.service (poe2-pricer now starts from the app launcher)"
     return 0
 }
 
-# `poe2-pricer setup` writes the Hyprland binds and loads them from
-# hyprland.lua (or .conf). It is idempotent, but it reloads Hyprland, so it runs
-# only after an install or update (a new version may bring new binds) or when
-# neither snippet is there. With the unit enabled it leaves its own autostart out.
+# `poe2-pricer setup` writes the Hyprland binds (loaded from hyprland.lua or
+# .conf), the app launcher entry and its icon. It is idempotent, but it reloads
+# Hyprland, so it runs only after an install or update (a new version may bring
+# new binds or launcher changes) or when the snippet or launcher entry is missing.
 #   $1  1 when the binary was just installed or updated
 poe2pricer_setup() {
     local fresh="$1" hypr="$HOME/.config/hypr"
-    if [[ $fresh -eq 0 && ( -f "$hypr/poe2-pricer.lua" || -f "$hypr/poe2-pricer.conf" ) ]]; then
-        skip "Hyprland binds already in place"
+    if [[ $fresh -eq 0 && ( -f "$hypr/poe2-pricer.lua" || -f "$hypr/poe2-pricer.conf" ) && -f "$APPS_DIR/poe2-pricer.desktop" ]]; then
+        skip "Hyprland binds and app launcher already in place"
         return 0
     fi
     if [[ $DRY_RUN -eq 1 ]]; then
@@ -1917,9 +1877,10 @@ poe2pricer_setup() {
     fi
     local out
     if out="$("$POE2PRICER_BIN" setup </dev/null 2>&1)"; then
-        ok "Hyprland binds written (Ctrl+D prices the item under the cursor)"
+        refresh_desktop_db
+        ok "Hyprland binds and app launcher written (start poe2-pricer from the launcher, then Ctrl+D in game)"
     else
-        warn "\`poe2-pricer setup\` failed — run it yourself to add the Hyprland binds: ${out##*$'\n'}"
+        warn "\`poe2-pricer setup\` failed — run it yourself to add the Hyprland binds and launcher entry: ${out##*$'\n'}"
     fi
     return 0
 }
@@ -3736,7 +3697,7 @@ main() {
     printf '    %sMusicAIPlayer.AppImage%s  music for long coding sessions (YouTube import, ACE-Step)\n' "$BOLD" "$RESET"
     printf '    %skvistcode%s             Claude, Codex, Grok, local and ACP agents side by side\n' "$BOLD" "$RESET"
     if [[ "$DESKTOP" == omarchy ]]; then
-        printf '    %sCtrl+D%s                price the Path of Exile 2 item under the cursor (poe2-pricer)\n' "$BOLD" "$RESET"
+        printf '    %spoe2-pricer%s           Path of Exile 2 price checker (Ctrl+D in game once open)\n' "$BOLD" "$RESET"
     fi
     printf '    %s(or find everything in the app menu)%s\n\n' "$DIM" "$RESET"
 }

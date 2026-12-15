@@ -1446,7 +1446,11 @@ pp_fixture() {
     cat > "$root/poe2-pricer" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >> "$HOME/poe2-calls.log"
-if [ "$1" = setup ]; then mkdir -p "$HOME/.config/hypr" && : > "$HOME/.config/hypr/poe2-pricer.lua"; fi
+if [ "$1" = setup ]; then
+    mkdir -p "$HOME/.config/hypr" "$HOME/.local/share/applications"
+    : > "$HOME/.config/hypr/poe2-pricer.lua"
+    : > "$HOME/.local/share/applications/poe2-pricer.desktop"
+fi
 SH
     chmod +x "$root/poe2-pricer"
     printf 'unit\n' > "$root/poe2-pricer.service"
@@ -1470,13 +1474,13 @@ PY
 }
 
 # pp_install DIR — run install_poe2pricer against the fixture in DIR, with HOME
-# at DIR/home. Knobs, as env: PP_DESKTOP (default omarchy), PP_SESSION=1 for a
-# running graphical session, PP_ACTIVE=1 for a daemon already running.
+# at DIR/home. Knobs, as env: PP_DESKTOP (default omarchy).
 pp_install() {
     local c="$1"
     (   set -euo pipefail
         HOME="$c/home"; DRY_RUN=0; DESKTOP="${PP_DESKTOP:-omarchy}"
-        BIN_DIR="$HOME/.local/bin"; POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
+        BIN_DIR="$HOME/.local/bin"; APPS_DIR="$HOME/.local/share/applications"
+        POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
         POE2PRICER_DIR="$HOME/.local/share/poe2-pricer"
         POE2PRICER_UNIT="$HOME/.config/systemd/user/poe2-pricer.service"
         github_api_raw() { cat "$c/release.json"; printf '\n200'; }
@@ -1491,16 +1495,8 @@ pp_install() {
             esac
         }
         pacman() { return 0; }
-        systemctl() {
-            printf '%s\n' "$*" >> "$c/systemctl.log"
-            case "$*" in
-                *is-active*graphical-session.target) [[ "${PP_SESSION:-0}" == 1 ]] ;;
-                *is-active*poe2-pricer.service)      [[ "${PP_ACTIVE:-0}" == 1 ]] ;;
-                *is-enabled*) [[ -f "$c/enabled" ]] ;;
-                *" enable "*) : > "$c/enabled" ;;
-                *) return 0 ;;
-            esac
-        }
+        systemctl() { printf '%s\n' "$*" >> "$c/systemctl.log"; }
+        refresh_desktop_db() { return 0; }
         install_poe2pricer
     )
 }
@@ -1511,35 +1507,53 @@ check_eq "fresh install exits 0" "0" "$rc"
 [[ -x "$pp/home/.local/bin/poe2-pricer" ]] && pass "the binary lands in ~/.local/bin, executable" || fail "the binary lands in ~/.local/bin, executable" "$out"
 check_eq "the version is stamped" "v1.0.0" "$(cat "$pp/home/.local/share/poe2-pricer/.version" 2>/dev/null)"
 if grep -q 'aarch64' "$pp/curl.log"; then fail "downloads the x86_64 tarball, not a near-match" "$(cat "$pp/curl.log")"; else pass "downloads the x86_64 tarball, not a near-match"; fi
-check_contains "the unit runs the installed binary" "ExecStart=$pp/home/.local/bin/poe2-pricer daemon" "$(cat "$pp/home/.config/systemd/user/poe2-pricer.service" 2>/dev/null)"
-check_contains "the unit is enabled" "--user enable poe2-pricer.service" "$(cat "$pp/systemctl.log")"
-# Enabled before setup runs, which is what makes setup leave its own autostart out.
-check_eq "setup runs once, after the unit is enabled" "setup" "$(cat "$pp/home/poe2-calls.log" 2>/dev/null)"
+[[ ! -e "$pp/home/.config/systemd/user/poe2-pricer.service" ]] && pass "no systemd unit is installed" || fail "no systemd unit is installed"
+[[ ! -s "$pp/systemctl.log" ]] && pass "systemctl is not touched on a fresh install" || fail "systemctl is not touched on a fresh install" "$(cat "$pp/systemctl.log")"
+check_eq "setup runs once" "setup" "$(cat "$pp/home/poe2-calls.log" 2>/dev/null)"
 [[ -z "$(find "$pp/home/.local/share/poe2-pricer" -name '.download.*')" ]] && pass "no download leftovers" || fail "no download leftovers"
 
-: > "$pp/curl.log"; : > "$pp/systemctl.log"
+: > "$pp/curl.log"
 out="$(pp_install "$pp" 2>&1)"; rc=$?
 check_eq "a re-run exits 0" "0" "$rc"
 check_contains "a re-run says it's already installed" "already installed" "$out"
 if grep -q "$PP_ASSET" "$pp/curl.log"; then fail "a re-run downloads nothing"; else pass "a re-run downloads nothing"; fi
 check_eq "a re-run doesn't run setup (and reload Hyprland) again" "setup" "$(cat "$pp/home/poe2-calls.log")"
-if grep -q -- '--user enable\|daemon-reload' "$pp/systemctl.log"; then fail "a re-run leaves the unit alone" "$(cat "$pp/systemctl.log")"; else pass "a re-run leaves the unit alone"; fi
 
-# A deleted snippet is repaired on a re-run, without a new download.
+# A deleted snippet or launcher entry is repaired on a re-run, without a new download.
 rm -f "$pp/home/.config/hypr/poe2-pricer.lua"
 pp_install "$pp" >/dev/null 2>&1
 check_eq "a re-run puts back missing Hyprland binds" "2" "$(grep -c '^setup$' "$pp/home/poe2-calls.log")"
+rm -f "$pp/home/.local/share/applications/poe2-pricer.desktop"
+pp_install "$pp" >/dev/null 2>&1
+check_eq "a re-run puts back a missing launcher entry" "3" "$(grep -c '^setup$' "$pp/home/poe2-calls.log")"
 
-# An update restarts a running daemon; an unchanged re-run doesn't touch it.
-: > "$pp/systemctl.log"
-PP_SESSION=1 PP_ACTIVE=1 pp_install "$pp" >/dev/null 2>&1
-if grep -q 'restart' "$pp/systemctl.log"; then fail "an unchanged re-run doesn't restart the daemon"; else pass "an unchanged re-run doesn't restart the daemon"; fi
+# An update re-runs setup for any new binds or launcher changes.
 printf 'v0.9.0\n' > "$pp/home/.local/share/poe2-pricer/.version"
-PP_SESSION=1 PP_ACTIVE=1 pp_install "$pp" >/dev/null 2>&1
-check_contains "an update restarts the running daemon" "--user restart poe2-pricer.service" "$(cat "$pp/systemctl.log")"
+pp_install "$pp" >/dev/null 2>&1
+check_eq "an update runs setup again" "4" "$(grep -c '^setup$' "$pp/home/poe2-calls.log")"
+
+# An old systemd unit written by an earlier arch-setup run is disabled and removed;
+# a hand-written unit is left alone.
+mkdir -p "$pp/home/.config/systemd/user"
+printf '# Written by arch-setup (install.sh). Rewritten on every run; edit there.\n[Unit]\n' \
+    > "$pp/home/.config/systemd/user/poe2-pricer.service"
 : > "$pp/systemctl.log"
-PP_SESSION=1 PP_ACTIVE=0 pp_install "$pp" >/dev/null 2>&1
-check_contains "a stopped daemon is started in a running session" "--user start poe2-pricer.service" "$(cat "$pp/systemctl.log")"
+pp_install "$pp" >/dev/null 2>&1
+[[ ! -e "$pp/home/.config/systemd/user/poe2-pricer.service" ]] \
+    && pass "retires the old arch-setup systemd unit" \
+    || fail "retires the old arch-setup systemd unit"
+check_contains "disables and stops the retired unit" "--user disable --now poe2-pricer.service" "$(cat "$pp/systemctl.log")"
+check_contains "reloads systemd after removing the unit" "--user daemon-reload" "$(cat "$pp/systemctl.log")"
+
+printf '# my custom unit\n[Unit]\n' > "$pp/home/.config/systemd/user/poe2-pricer.service"
+: > "$pp/systemctl.log"
+pp_install "$pp" >/dev/null 2>&1
+[[ -f "$pp/home/.config/systemd/user/poe2-pricer.service" ]] \
+    && pass "leaves a hand-written systemd unit alone" \
+    || fail "leaves a hand-written systemd unit alone"
+[[ ! -s "$pp/systemctl.log" ]] \
+    && pass "doesn't touch systemctl for a hand-written unit" \
+    || fail "doesn't touch systemctl for a hand-written unit" "$(cat "$pp/systemctl.log")"
 
 # Every verification failure refuses the install and leaves nothing behind.
 pp_refused() { # desc, fixture args...

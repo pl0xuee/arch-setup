@@ -100,14 +100,16 @@ before anything is unpacked, with the binary put at `~/.local/bin/poe2-pricer`.
 Its overlay needs `gtk4` and `gtk4-layer-shell`, which come from
 `packages/pacman-omarchy.txt`.
 
-The daemon runs as a systemd user unit, `~/.config/systemd/user/poe2-pricer.service`,
-started with the graphical session. `poe2-pricer setup` then writes the Hyprland
-binds (`~/.config/hypr/poe2-pricer.lua`, loaded from `hyprland.lua`) and, since
-the unit is enabled, leaves its own autostart out. In game (Windowed Fullscreen),
-hover an item and press **Ctrl+D**; **Ctrl+Alt+D** opens the details view.
+`poe2-pricer setup` writes the Hyprland binds (`~/.config/hypr/poe2-pricer.lua`,
+loaded from `hyprland.lua`) together with the app launcher entry and icon
+(`~/.local/share/applications/poe2-pricer.desktop`). Start **poe2-pricer** from
+the app launcher (or `poe2-pricer app`) when you play — closing its window stops
+it, with nothing running at login (any old `poe2-pricer.service` written by an
+earlier run is disabled and removed). In game (Windowed Fullscreen), hover an
+item and press **Ctrl+D**; **Ctrl+Alt+D** opens the details view.
 
-There's no self-updater: a re-run installs a newer release, runs `setup` again
-for any new binds and restarts the daemon. `~/.config/poe2-pricer/config.toml`
+There's no self-updater: a re-run installs a newer release and runs `setup`
+again for any new binds or launcher changes. `~/.config/poe2-pricer/config.toml`
 is the app's own and is never touched here.
 
 ## Network shares
