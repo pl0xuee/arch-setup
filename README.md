@@ -17,6 +17,7 @@ Safe to re-run — a second run is a no-op.
 ./install.sh --dry-run             # show what it would do, change nothing
 ./install.sh --only config         # just the desktop/Brave config
 ./install.sh --only omarchy        # just the Omarchy bar, theme and Hyprland rules
+./install.sh --only protonplus     # just ProtonPlus
 ./install.sh --only poe2pricer     # just the Path of Exile 2 price checker (Omarchy)
 ./install.sh --desktop omarchy     # force the desktop instead of detecting it
 ./tests/run.sh                     # 650+ tests, no VM needed
@@ -56,6 +57,7 @@ What that changes:
 | Bar, theme, wallpaper, Hyprland rules, monitors | skipped — no omarchy-shell | ✅ — see [The Omarchy desktop](#the-omarchy-desktop) |
 | Brave Origin | ✅ — native CachyOS repos | ✅ — the Omarchy repo |
 | Vesktop | ✅ — upstream AppImage | ✅ — upstream AppImage |
+| ProtonPlus | ✅ — upstream AppImage | ✅ — upstream AppImage |
 | [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) (PoE2 price checker) | skipped — Hyprland-only | ✅ — see [poe2-pricer](#poe2-pricer) |
 | CachyOS gaming packages | ✅ — on native CachyOS | skipped — Omarchy defaults |
 
@@ -68,7 +70,7 @@ Package selection follows **`ID` in `/etc/os-release`**, independently of the
 current desktop or `--desktop` override:
 
 - **Native CachyOS (`ID=cachyos`)** uses its existing repositories for
-  `packages/pacman-cachyos.txt`: Brave Origin, ProtonUp-Qt, both CachyOS
+  `packages/pacman-cachyos.txt`: Brave Origin, both CachyOS
   gaming bundles, and the 32-bit AMD Vulkan driver.
 - **Omarchy and plain Arch** install `packages/omarchy-repo.txt`
   ([Brave Origin](https://brave.com/origin/linux/)) with pacman from Omarchy's
@@ -80,6 +82,12 @@ the AppImage from [its own GitHub releases](https://github.com/Vencord/Vesktop/r
 on every distro, checked against the release's sha512; a `vesktop-bin` or
 `vesktop` package left by an earlier run is removed once the AppImage is in
 place (settings in `~/.config/vesktop` are kept).
+
+**[ProtonPlus](https://github.com/Vysp3r/ProtonPlus)** (Proton, Wine, DXVK and
+VKD3D manager) is likewise upstream's x86_64 AppImage, on every distro, checked
+against the release's `SHA256SUMS`. It replaces ProtonUp-Qt: a `protonup-qt`
+package left by an earlier run is removed once ProtonPlus is in place. Proton
+builds it already downloaded stay where they are.
 
 The shared `packages/pacman.txt` and desktop-specific `packages/pacman-kde.txt`
 continue to use the existing pacman repositories. Missing CachyOS repos on a

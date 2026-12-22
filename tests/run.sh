@@ -302,7 +302,7 @@ done
 group "Distro-specific packages"
 mapfile -t native_pkgs < <(read_list "$REPO_ROOT/packages/pacman-cachyos.txt")
 check_eq "native CachyOS retains its apps and gaming packages" \
-    "brave-origin-bin protonup-qt cachyos-gaming-meta cachyos-gaming-applications lib32-vulkan-radeon" \
+    "brave-origin-bin cachyos-gaming-meta cachyos-gaming-applications lib32-vulkan-radeon" \
     "${native_pkgs[*]}"
 for distro in omarchy arch cachyos; do
     for desktop in omarchy kde other; do
@@ -891,7 +891,7 @@ fi
 # release and download are pushed through the real install path (under the real
 # `set -euo pipefail`), and the verifiers are run against fixtures, rather than
 # grepping the source for the text of each app's own function.
-APPIMAGE_KEYS=(vesktop streamhub gammagui lorerim wotlk musicai kvistcode)
+APPIMAGE_KEYS=(vesktop streamhub gammagui lorerim wotlk musicai kvistcode protonplus)
 
 # Stand-in for curl. Serves FAKE_BODY[<url suffix>] (the longest matching suffix
 # wins; the empty suffix is the default), writes to -o's target or stdout, logs
@@ -929,6 +929,7 @@ declare -A AI_ASSET=(
     [wotlk]="$WOTLK_ASSET"
     [musicai]="Music.AI.Player_1.0.0_amd64.AppImage"
     [kvistcode]="Kvistcode_1.0.0_amd64.AppImage"
+    [protonplus]="ProtonPlus-1.0.0-anylinux-x86_64.AppImage"
 )
 declare -A AI_DECOYS=(
     [vesktop]="Vesktop-1.0.0-arm64.AppImage Vesktop-1.0.0.AppImage.blockmap vesktop-1.0.0.tar.gz vesktop-1.0.0.x86_64.rpm"
@@ -938,6 +939,7 @@ declare -A AI_DECOYS=(
     [wotlk]="$WOTLK_ASSET.zsync"
     [musicai]="Music.AI.Player_1.0.0_amd64.deb Music.AI.Player_1.0.0_amd64.deb.sig Music.AI.Player_1.0.0_amd64.AppImage.sig"
     [kvistcode]="Kvistcode-1.0.0-1.x86_64.rpm Kvistcode_1.0.0_amd64.deb Kvistcode_1.0.0_amd64.AppImage.sig Kvistcode_1.0.0_x64-setup.exe"
+    [protonplus]="ProtonPlus-1.0.0-anylinux-aarch64.AppImage ProtonPlus-1.0.0-anylinux-x86_64.AppImage.zsync ProtonPlus-1.0.0-archlinux-x86_64.pkg.tar.zst SHA256SUMS.sigstore.json"
 )
 
 PAYLOAD="the payload"
@@ -951,7 +953,7 @@ appimg_json() {
     python - "$key" "${AI_ASSET[$key]}" "$digest" "$decoys" "$WOTLK_SUMS" <<'PY'
 import json, sys
 key, asset, digest, decoys, sums = sys.argv[1:6]
-names = decoys.split() + [asset] + ([sums] if key == 'wotlk' else [])
+names = decoys.split() + [asset] + ([sums] if key in ('wotlk', 'protonplus') else [])
 def entry(n):
     e = {'name': n, 'browser_download_url': 'https://example.invalid/download/v1.0.0/' + n}
     if n == asset and digest:
@@ -996,6 +998,8 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     appimg_json "$app" "$digest" > "$c/release.json"
     FAKE_BODY=( ["*"]="$PAYLOAD" )
     [[ "$app" == wotlk ]] && FAKE_BODY["/download/v1.0.0/$WOTLK_SUMS"]="$PAYLOAD_SHA  $WOTLK_ASSET"$'\n'
+    # ProtonPlus's SHA256SUMS lists every asset; ours must be picked by name.
+    [[ "$app" == protonplus ]] && FAKE_BODY["/download/v1.0.0/$PROTONPLUS_SUMS"]="$OTHER_SHA  ProtonPlus-1.0.0-anylinux-aarch64.AppImage"$'\n'"$PAYLOAD_SHA  ${AI_ASSET[protonplus]}"$'\n'
     # Vesktop runs the real electron-builder verifier, path: check included.
     [[ "$app" == vesktop ]] && FAKE_BODY["latest-linux.yml"]="path: ${AI_ASSET[vesktop]}"$'\n'"sha512: $PAYLOAD_SHA512_B64"$'\n'
     stub_verify=""; case "$app" in streamhub|musicai|kvistcode) stub_verify=0 ;; esac
@@ -1055,6 +1059,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     appimg_json "$app" "$bad_digest" > "$c3/release.json"
     if [[ -n "$stub_verify" ]]; then bad_rc=1; else bad_rc=""; fi
     if [[ "$app" == wotlk ]]; then FAKE_BODY["/download/v1.0.0/$WOTLK_SUMS"]="$OTHER_SHA  $WOTLK_ASSET"$'\n'; fi
+    if [[ "$app" == protonplus ]]; then FAKE_BODY["/download/v1.0.0/$PROTONPLUS_SUMS"]="$OTHER_SHA  ${AI_ASSET[protonplus]}"$'\n'; fi
     if [[ "$app" == vesktop ]]; then FAKE_BODY["latest-linux.yml"]="path: ${AI_ASSET[vesktop]}"$'\n'"sha512: AAAA"$'\n'; fi
     out="$(AI_VERIFY_RC="$bad_rc" appimg_install "$app" "$c3" 2>&1)"; rc=$?
     [[ $rc -ne 0 ]] && pass "$app: a failed verification aborts the install" \
@@ -1226,7 +1231,7 @@ lc="$tmp/launchers"; mkdir -p "$lc"
 declare -A AI_EXPECT_WM=(
     [streamhub]="StreamHub"
     [gammagui]="StalkerGamma.Gui" [lorerim]="Lorerim.Gui" [wotlk]="WowWotlk.Gui" [musicai]="music-ai-player"
-    [kvistcode]="kvistcode"
+    [kvistcode]="kvistcode" [protonplus]="com.vysp3r.ProtonPlus"
 )
 for app in "${APPIMAGE_KEYS[@]}"; do
     upper="${app^^}"
@@ -1250,7 +1255,9 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     fi
     # The name pinned in taskbar.txt has to be the name actually written, or the
     # taskbar step skips the tile with a warning.
-    if grep -qxF "$APP_DESKTOP" <(read_list "$REPO_ROOT/packages/taskbar.txt"); then
+    if [[ "$app" == protonplus ]]; then
+        : # a tool opened now and then, deliberately not pinned
+    elif grep -qxF "$APP_DESKTOP" <(read_list "$REPO_ROOT/packages/taskbar.txt"); then
         pass "$app: taskbar.txt pins the launcher that gets written"
     else
         fail "$app: taskbar.txt pins the launcher that gets written" "$APP_DESKTOP is not pinned"
@@ -1364,6 +1371,7 @@ for app in "${APPIMAGE_KEYS[@]}"; do
         continue
     fi
     tag="$(release_tag "$rel")"; url="$(release_asset_url "$rel" "$APP_ASSET_RE")"
+    [[ -n "$APP_ASSET" ]] || APP_ASSET="${url##*/}"   # versioned assets, as the installer does
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+ ]] && pass "$app: tag parses as a version ($tag)" || fail "$app: tag parses as a version" "$tag"
     check_contains "$app: asset URL is a GitHub download URL" "github.com" "$url"
     case "$url" in *.sig|*.zsync|*.deb) fail "$app: asset URL is the AppImage itself" "$url" ;; *) pass "$app: asset URL is the AppImage itself" ;; esac
@@ -1374,8 +1382,9 @@ for app in "${APPIMAGE_KEYS[@]}"; do
     code="$(curl -sIL -o /dev/null -w '%{http_code}' "$APP_ICON_URL" 2>/dev/null)"
     check_eq "$app: icon URL is reachable (HTTP 200)" "200" "$code"
 
-    case "$APP_VERIFY" in
-    sha256|sums)
+    case "$APP_VERIFY:$app" in
+    sums:protonplus) : ;;   # versioned upstream asset, and the API reports no digest for it
+    sha256:*|sums:*)
         # The unversioned name is load-bearing: a versioned one breaks the grep
         # and every re-run's update path.
         [[ "${url##*/}" =~ -[0-9]+\.[0-9] ]] && fail "$app: asset name carries no version" "$url" || pass "$app: asset name carries no version"
@@ -2164,14 +2173,14 @@ import json, sys
 names = ['Vesktop-1.AppImage', 'StreamHub.AppImage',
          'StalkerGammaGui-x86_64.AppImage', 'LorerimAutoinstall-x86_64.AppImage',
          'WowWotlkAutoinstall-x86_64.AppImage', 'Music.AI.Player_1_amd64.AppImage',
-         'Kvistcode_1_amd64.AppImage',
+         'Kvistcode_1_amd64.AppImage', 'ProtonPlus-1-anylinux-x86_64.AppImage',
          'SHA256SUMS']
 with open(sys.argv[1], 'w') as f:
     json.dump({'tag_name': 'v1', 'assets': [
         {'name': n, 'browser_download_url': 'https://example.invalid/download/v1/' + n}
         for n in names]}, f, indent=2)
 PY
-for app in vesktop streamhub gammagui lorerim wotlk musicai kvistcode; do
+for app in vesktop streamhub gammagui lorerim wotlk musicai kvistcode protonplus; do
     repair_case="$tmp/repair-$app"
     mkdir -p "$repair_case/data"
     touch "$repair_case/app.AppImage"
@@ -2331,6 +2340,30 @@ out="$( DRY_RUN=0; VESKTOP_APPIMAGE="$tmp/no-such.AppImage"
         retire_vesktop_packages 2>&1 )"
 [[ "$out" != *UNEXPECTED_SUDO* ]] && pass "the package stays until the AppImage is installed" \
     || fail "the package stays until the AppImage is installed" "$out"
+
+group "ProtonUp-Qt retirement"
+out="$( DRY_RUN=0; PROTONPLUS_APPIMAGE="$tmp/pp.AppImage"; touch "$PROTONPLUS_APPIMAGE"
+        pacman() { [[ "$1" == -Qq ]] && printf 'foo\nprotonup-qt\n'; return 0; }
+        sudo() { echo "MOCK_SUDO $*"; }
+        retire_protonupqt 2>&1 )"
+check_contains "protonup-qt is removed once ProtonPlus is in" "MOCK_SUDO pacman -R --noconfirm protonup-qt" "$out"
+out="$( DRY_RUN=0; PROTONPLUS_APPIMAGE="$tmp/no-such.AppImage"
+        pacman() { [[ "$1" == -Qq ]] && printf 'protonup-qt\n'; return 0; }
+        sudo() { echo UNEXPECTED_SUDO; }
+        retire_protonupqt 2>&1 )"
+[[ "$out" != *UNEXPECTED_SUDO* ]] && pass "protonup-qt stays until ProtonPlus is installed" \
+    || fail "protonup-qt stays until ProtonPlus is installed" "$out"
+out="$( DRY_RUN=0; PROTONPLUS_APPIMAGE="$tmp/pp.AppImage"
+        pacman() { [[ "$1" == -Qq ]] && printf 'foo\n'; return 0; }
+        sudo() { echo UNEXPECTED_SUDO; }
+        retire_protonupqt 2>&1 )"
+[[ "$out" != *UNEXPECTED_SUDO* ]] && pass "nothing is removed where protonup-qt isn't installed" \
+    || fail "nothing is removed where protonup-qt isn't installed" "$out"
+if grep -qx 'protonup-qt' <(read_list "$REPO_ROOT/packages/pacman-cachyos.txt"); then
+    fail "protonup-qt is no longer installed on CachyOS"
+else
+    pass "protonup-qt is no longer installed on CachyOS"
+fi
 
 # ── second review pass ────────────────────────────────────────────────────────
 group "Second review pass"

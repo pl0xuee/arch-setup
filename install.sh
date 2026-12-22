@@ -143,6 +143,25 @@ POE2PRICER_ASSET_RE='/poe2-pricer-[0-9][0-9.]*-x86_64-linux\.tar\.gz'
 POE2PRICER_UNIT="$HOME/.config/systemd/user/poe2-pricer.service"
 POE2PRICER_DEPS=(gtk4 gtk4-layer-shell)
 
+# ProtonPlus manages Proton, Wine, DXVK and VKD3D builds for Steam, Lutris,
+# Heroic and Bottles. It isn't in the Arch repos, and the AUR is off the table,
+# so it is upstream's own AppImage, like Vesktop. No self-updater — a re-run
+# picks up new releases through the version stamp. The asset is versioned
+# (ProtonPlus-x.y.z-anylinux-x86_64.AppImage) and installed under a stable
+# name. Checked against the release's SHA256SUMS, which comes from the same
+# host as the binary: integrity, not authenticity. (Upstream also signs that
+# file with sigstore; checking it would need cosign, which nothing else here
+# uses.) The window class is the GTK app id.
+PROTONPLUS_DIR="$HOME/.local/share/protonplus-appimage"
+PROTONPLUS_APPIMAGE="$BIN_DIR/ProtonPlus.AppImage"
+PROTONPLUS_REPO="Vysp3r/ProtonPlus"
+PROTONPLUS_SUMS="SHA256SUMS"
+# ProtonPlus replaces ProtonUp-Qt, which earlier runs installed from the CachyOS
+# repos. Removed once the AppImage is in place. The Proton builds it downloaded
+# live in each launcher's own folders (Steam's compatibilitytools.d, ...) and
+# are not part of the package, so they stay; so does ~/.config/pupgui.
+PROTONPLUS_RETIRED_PKGS=(protonup-qt)
+
 # Armada was Kvistcode's old name; its repo now redirects to Kvistcode's. An
 # install an earlier run left behind is removed once Kvistcode is in place —
 # these are only the files this script wrote. The app's own data lives under
@@ -313,7 +332,7 @@ else
     BOLD=""; DIM=""; RED=""; GREEN=""; YELLOW=""; BLUE=""; RESET=""
 fi
 STEP_N=0
-STEP_TOTAL=12    # preflight + 11 steps; recalculated below if --only is used
+STEP_TOTAL=13    # preflight + 12 steps; recalculated below if --only is used
 
 step() {
     STEP_N=$((STEP_N + 1))
@@ -633,8 +652,8 @@ Options:
   --dry-run       Print every command that would run, change nothing
   --only STEP     Run one step only:
                     packages | vesktop | streamhub | gammagui | lorerim
-                    wotlk | musicai | kvistcode | poe2pricer | config
-                    omarchy
+                    wotlk | musicai | kvistcode | protonplus | poe2pricer
+                    config | omarchy
   --skip-upgrade  Don't run 'pacman -Syu' first (not recommended — see below)
   --desktop D     Force the desktop instead of detecting it:
                     kde | omarchy | other
@@ -677,7 +696,7 @@ while [[ $# -gt 0 ]]; do
         # Guard the arg count first: `shift 2` with only one argument left
         # returns non-zero, and set -e would then exit silently — no usage, no
         # error, nothing. `./install.sh --only` would just print nothing and fail.
-        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | poe2pricer | config | omarchy)"
+        --only)         [[ $# -ge 2 ]] || die "--only needs a step (packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | protonplus | poe2pricer | config | omarchy)"
                         ONLY="$2"; shift 2 ;;
         --skip-upgrade) SKIP_UPGRADE=1; shift ;;
         # Same arg-count guard as --only, for the same reason: `shift 2` with
@@ -692,8 +711,8 @@ done
 
 if [[ -n "$ONLY" ]]; then
     case "$ONLY" in
-        packages|vesktop|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|poe2pricer|config|omarchy) ;;
-        *) die "--only takes: packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | poe2pricer | config | omarchy" ;;
+        packages|vesktop|streamhub|gammagui|lorerim|wotlk|musicai|kvistcode|protonplus|poe2pricer|config|omarchy) ;;
+        *) die "--only takes: packages | vesktop | streamhub | gammagui | lorerim | wotlk | musicai | kvistcode | protonplus | poe2pricer | config | omarchy" ;;
     esac
 fi
 if [[ -n "$DESKTOP_FORCED" ]]; then
@@ -1090,8 +1109,8 @@ ensure_codex_cli() {
 
 # ── 2-7. Prebuilt AppImages ───────────────────────────────────────────────────
 #
-# StreamHub, Stalker GAMMA GUI, LoreRim, WotLK Autoinstall, Music AI Player
-# and Kvistcode are all the same job:
+# StreamHub, Stalker GAMMA GUI, LoreRim, WotLK Autoinstall, Music AI Player,
+# Kvistcode, ProtonPlus and Vesktop are all the same job:
 # look up the latest GitHub release, download one AppImage under a stable name
 # into ~/.local/bin, verify it BEFORE it is made executable, write a launcher,
 # remember the version.
@@ -1112,7 +1131,9 @@ ensure_codex_cli() {
 #   APP_ASSET_RE            tail of the asset URL, as a grep regex. A trailing
 #                           quote is added, which is what keeps a sibling like
 #                           ...AppImage.sig from matching
-#   APP_ASSET               exact asset name, for verifiers that look it up
+#   APP_ASSET               exact asset name, for verifiers that look it up;
+#                           left empty for a versioned asset, it is taken
+#                           from the URL the release lists
 #   APP_VERIFY              minisign | sha512 | sha256 | sums
 #   APP_PUBKEY / APP_SUMS   minisign key / name of the checksum-file asset
 #   APP_UPDATES             parenthetical for "already installed"; may be empty
@@ -1218,6 +1239,21 @@ appimage_load() {
         APP_CATEGORIES="Development;"
         APP_ACTION_NAME="New Agent"; APP_ACTION_ARGS="--new-agent"
         APP_ICON_URL="https://raw.githubusercontent.com/$KVISTCODE_REPO/main/$KVISTCODE_TAURI_DIR/icons/icon.png"
+        ;;
+    protonplus)
+        # Named for the GTK app id, which is also the window's class on Wayland.
+        # The `-anylinux-x86_64` keeps the pattern off the aarch64 build, and the
+        # closing quote off the .zsync beside it.
+        APP_STEP="ProtonPlus"; APP_REPORT="ProtonPlus"
+        APP_DIR="$PROTONPLUS_DIR"; APP_IMAGE="$PROTONPLUS_APPIMAGE"; APP_REPO="$PROTONPLUS_REPO"
+        APP_ASSET_RE='/ProtonPlus-[0-9][0-9.]*-anylinux-x86_64\.AppImage'
+        APP_VERIFY=sums; APP_SUMS="$PROTONPLUS_SUMS"
+        APP_UPDATES="$noupd"
+        APP_DESKTOP="com.vysp3r.ProtonPlus.desktop"; APP_WMCLASS="com.vysp3r.ProtonPlus"
+        APP_NAME="ProtonPlus"
+        APP_COMMENT="Install and update Proton, Wine, DXVK and VKD3D"
+        APP_CATEGORIES="Game;Utility;"
+        APP_ICON_URL="https://raw.githubusercontent.com/$PROTONPLUS_REPO/main/data/icons/hicolor/256x256/apps/com.vysp3r.ProtonPlus.png"
         ;;
     vesktop)
         # %U and the discord: scheme match upstream's own launcher, so discord://
@@ -1335,6 +1371,9 @@ install_appimage() {
     url="$(release_asset_url "$release" "$APP_ASSET_RE")"
     [[ -n "$tag" ]] || die "couldn't read a tag from the latest release."
     [[ -n "$url" ]] || die "no $APP_STEP AppImage asset in release $tag."
+    # A versioned asset is only known once the release is read; the digest and
+    # checksum-file lookups below need its exact name.
+    [[ -n "$APP_ASSET" ]] || APP_ASSET="${url##*/}"
 
     case "$APP_VERIFY" in
         sha256|sums) digest="$(release_asset_digest "$release" "$APP_ASSET")" ;;
@@ -1422,6 +1461,7 @@ install_gammagui()     { install_appimage gammagui; }
 install_lorerim()      { install_appimage lorerim; }
 install_wotlk()        { install_appimage wotlk; }
 install_musicai()      { install_appimage musicai; }
+install_protonplus()   { install_appimage protonplus && retire_protonupqt; }
 install_kvistcode()    { ensure_claude_cli; ensure_codex_cli; install_appimage kvistcode && retire_armada; }
 
 # `vesktop` on PATH, the way the package used to provide it. Same rule as
@@ -1455,6 +1495,26 @@ retire_vesktop_packages() {
         [[ $DRY_RUN -eq 1 ]] && return 0
         ok "removed the old Vesktop package (${installed[*]}) — the AppImage replaces it, settings kept"
         report "" "removed package ${installed[*]} (replaced by the AppImage)"
+    else
+        warn "couldn't remove ${installed[*]} — remove it by hand: sudo pacman -R ${installed[*]}"
+    fi
+}
+
+# Remove ProtonUp-Qt now that ProtonPlus does its job. Only once the ProtonPlus
+# AppImage is actually there, so a failed install never leaves neither.
+retire_protonupqt() {
+    [[ -f "$PROTONPLUS_APPIMAGE" || $DRY_RUN -eq 1 ]] || return 0
+    local p installed=()
+    local -A have_pkg=()
+    while IFS= read -r p; do have_pkg[$p]=1; done < <(pacman -Qq 2>/dev/null || true)
+    for p in "${PROTONPLUS_RETIRED_PKGS[@]}"; do
+        [[ -n "${have_pkg[$p]:-}" ]] && installed+=("$p")
+    done
+    [[ ${#installed[@]} -gt 0 ]] || return 0
+    if run sudo pacman -R --noconfirm "${installed[@]}"; then
+        [[ $DRY_RUN -eq 1 ]] && return 0
+        ok "removed ${installed[*]} — ProtonPlus replaces it; installed Proton builds kept"
+        report "" "removed package ${installed[*]} (replaced by ProtonPlus)"
     else
         warn "couldn't remove ${installed[*]} — remove it by hand: sudo pacman -R ${installed[*]}"
     fi
@@ -1691,7 +1751,7 @@ verify_sha256_digest() {
     return 1
 }
 
-# WotLK Autoinstall: the sha256 in the release's checksum-file asset, and the
+# WotLK Autoinstall and ProtonPlus: the sha256 in the release's checksum-file asset, and the
 # API's per-asset digest must agree with it when the API reports one. Fails if
 # the checksum file is missing, carries no line for our asset, or either hash
 # disagrees.
@@ -3654,6 +3714,7 @@ main() {
     wanted wotlk        && install_wotlk
     wanted musicai      && install_musicai
     wanted kvistcode    && install_kvistcode
+    wanted protonplus   && install_protonplus
     wanted poe2pricer   && install_poe2pricer
     wanted config       && configure_system
     wanted omarchy      && configure_omarchy
@@ -3696,6 +3757,7 @@ main() {
     printf '    %sWowWotlkAutoinstall.AppImage%s  one-click WoW 3.3.5a client install\n' "$BOLD" "$RESET"
     printf '    %sMusicAIPlayer.AppImage%s  music for long coding sessions (YouTube import, ACE-Step)\n' "$BOLD" "$RESET"
     printf '    %skvistcode%s             Claude, Codex, Grok, local and ACP agents side by side\n' "$BOLD" "$RESET"
+    printf '    %sProtonPlus.AppImage%s   install and update Proton, Wine, DXVK and VKD3D\n' "$BOLD" "$RESET"
     if [[ "$DESKTOP" == omarchy ]]; then
         printf '    %spoe2-pricer%s           Path of Exile 2 price checker (Ctrl+D in game once open)\n' "$BOLD" "$RESET"
     fi
