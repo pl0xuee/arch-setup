@@ -18,7 +18,7 @@ Safe to re-run — a second run is a no-op.
 ./install.sh --only config         # just the desktop/Brave config
 ./install.sh --only omarchy        # just the Omarchy bar, theme and Hyprland rules
 ./install.sh --only protonplus     # just ProtonPlus
-./install.sh --only poe2pricer     # just the Path of Exile 2 price checker (Omarchy)
+./install.sh --only poe2pricer     # just the Path of Exile 2 price checker
 ./install.sh --desktop omarchy     # force the desktop instead of detecting it
 ./tests/run.sh                     # 650+ tests, no VM needed
 ```
@@ -58,11 +58,17 @@ What that changes:
 | Brave Origin | ✅ — native CachyOS repos | ✅ — the Omarchy repo |
 | Vesktop | ✅ — upstream AppImage | ✅ — upstream AppImage |
 | ProtonPlus | ✅ — upstream AppImage | ✅ — upstream AppImage |
-| [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) (PoE2 price checker) | skipped — Hyprland-only | ✅ — see [poe2-pricer](#poe2-pricer) |
+| [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) (PoE2 price checker) | ✅ — see [poe2-pricer](#poe2-pricer) | ✅ — plus its Hyprland binds |
 | CachyOS gaming packages | ✅ — on native CachyOS | skipped — Omarchy defaults |
 
 Nothing here fails the run. A skipped step says why, and the summary at the end
 lists what was left out.
+
+An app that won't download or verify doesn't stop the rest either: the run
+carries on, names it in the closing box and exits non-zero. Re-run to try it
+again. Only the package step is fatal, since everything after it needs those
+packages; if pacman refuses the upgrade, the signing keys are refreshed and it is
+tried once more first.
 
 ### Package sources
 
@@ -101,16 +107,19 @@ privileges than the built-in one.
 
 ## poe2-pricer
 
-On Omarchy, the [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) Path of
+The [poe2-pricer](https://github.com/pl0xuee/poe2-pricer) Path of
 Exile 2 price checker is installed from its latest GitHub release: the x86_64
 tarball, checked against the release's `.sha256` file and the API's digest
 before anything is unpacked, with the binary put at `~/.local/bin/poe2-pricer`.
-Its overlay needs `gtk4` and `gtk4-layer-shell`, which come from
-`packages/pacman-omarchy.txt`.
+It needs `gtk4` and `gtk4-layer-shell`, which come from `packages/pacman.txt`.
+It was made for Hyprland; its own README lists KDE Plasma as supported but not
+yet tried on a real session.
 
-`poe2-pricer setup` writes the Hyprland binds (`~/.config/hypr/poe2-pricer.lua`,
-loaded from `hyprland.lua`) together with the app launcher entry and icon
-(`~/.local/share/applications/poe2-pricer.desktop`). Start **poe2-pricer** from
+`poe2-pricer setup` writes the app launcher entry and icon
+(`~/.local/share/applications/poe2-pricer.desktop`) and, on Omarchy, the
+Hyprland binds (`~/.config/hypr/poe2-pricer.lua`, loaded from `hyprland.lua`).
+On KDE it takes its hotkeys while the game is focused, and Plasma may ask once
+per session to allow remote input. Start **poe2-pricer** from
 the app launcher (or `poe2-pricer app`) when you play — closing its window stops
 it, with nothing running at login (any old `poe2-pricer.service` written by an
 earlier run is disabled and removed). In game (Windowed Fullscreen), hover an
@@ -127,6 +136,7 @@ file-manager sidebar. None of the server details are in this repo.
 A server address, a login name and a list of share names are facts about one
 house — the repo carries the mechanism, the machine carries the values.
 
+This runs last, so its question never holds up the rest of the setup.
 The first run with a terminal attached asks for the server, username and
 password, lists the shares it can see, and writes two files:
 

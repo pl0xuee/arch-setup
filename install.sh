@@ -126,15 +126,16 @@ VESKTOP_REPO="Vencord/Vesktop"
 VESKTOP_RETIRED_PKGS=(vesktop-bin vesktop)
 
 # poe2-pricer is a Path of Exile 2 price checker: a Rust/GTK4 app that draws a
-# layer-shell overlay over the game when a Hyprland hotkey fires, so it is
-# Omarchy-only. Not an AppImage: the release ships a tarball with the bare
+# price card over the game when its hotkey fires. It began Hyprland-only; since
+# v0.4 it runs on KDE Plasma and the other desktops too, so it is installed
+# everywhere. Not an AppImage: the release ships a tarball with the bare
 # binary (needing gtk4 and gtk4-layer-shell from pacman, see
-# packages/pacman-omarchy.txt) plus a <asset>.sha256 checksum file, which the
+# packages/pacman.txt) plus a <asset>.sha256 checksum file, which the
 # download is checked against together with the API's per-asset digest — the
 # same integrity-not-authenticity check WotLK gets. No self-updater; a re-run
 # picks up new releases through the version stamp. Since v0.3.0 it starts from
 # the app launcher (`poe2-pricer app`) and stops when its window closes, with
-# `poe2-pricer setup` writing the Hyprland binds, launcher entry and icon.
+# `poe2-pricer setup` writing the launcher entry, icon and, on Hyprland, the binds.
 # POE2PRICER_UNIT is only kept to retire the systemd unit earlier runs wrote.
 POE2PRICER_DIR="$HOME/.local/share/poe2-pricer"
 POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
@@ -336,6 +337,7 @@ STEP_TOTAL=13    # preflight + 12 steps; recalculated below if --only is used
 
 step() {
     STEP_N=$((STEP_N + 1))
+    STEP_NAME="$*"
     printf '\n%s┌─ %s[%d/%d]%s %s%s%s\n' \
         "$BLUE" "$DIM" "$STEP_N" "$STEP_TOTAL" "$RESET$BLUE" "$BOLD$*" "$RESET" ""
 }
@@ -349,6 +351,19 @@ WARNINGS=()
 warn() {
     WARNINGS+=("$*")
     printf '   %s▲%s %s\n' "$YELLOW" "$RESET" "$*" >&2
+}
+# Apps whose step failed. One app that won't download must not cost you every step
+# after it, so an app step says what went wrong and returns, and main() carries on
+# and exits non-zero at the end. die() is for what nothing after it can survive.
+FAILED_STEPS=()
+app_fail() { # label, reason
+    warn "$1: $2"
+    report "$1" "FAILED — nothing was changed; re-run to try again"
+    return 1
+}
+attempt() {
+    local fn="$1"
+    "$fn" || FAILED_STEPS+=("${fn#install_}")
 }
 die()  { printf '\n %s✗ error:%s %s\n\n' "$RED$BOLD" "$RESET" "$*" >&2; exit 1; }
 
@@ -664,8 +679,8 @@ Steps:
                   are needed for a working setup, so they run by default —
                   there is nothing to do by hand after this script.
   poe2pricer      The poe2-pricer Path of Exile 2 price checker (Ctrl+D over an
-                  item in the game), its app launcher entry and its Hyprland
-                  binds. Skipped on any desktop but Omarchy.
+                  item in the game), its app launcher entry and, on Omarchy,
+                  its Hyprland binds.
   omarchy         The Omarchy desktop: shell text size, bar layout and widgets,
                   the stock bar (retiring the old island clone), Dropbox, theme and wallpaper, Hyprland
                   window rules, monitors and flat mouse acceleration. Skipped on any other
@@ -742,14 +757,16 @@ preflight() {
     # Used to verify StreamHub's sha512 and to merge Brave's Local State JSON.
     # It's part of the CachyOS base install, so this should never fire — but a
     # missing python would otherwise surface as a confusing checksum failure.
-    have python || die "python is not installed (needed for checksum + JSON handling)."
+    have python || die "python is not installed (needed for checksum + JSON handling). Install it with: sudo pacman -Syu python"
 
     for f in "$PKG_DIR/pacman.txt"; do
         [[ -f "$f" ]] || die "missing package list: $f"
     done
 
+    # Either will do: one site having a bad day is not the same as no network.
     curl -fsS --max-time 10 -o /dev/null https://archlinux.org 2>/dev/null \
-        || die "no network (couldn't reach archlinux.org)."
+        || curl -fsS --max-time 10 -o /dev/null https://github.com 2>/dev/null \
+        || die "no network (couldn't reach archlinux.org or github.com)."
     ok "root check, pacman, curl, sudo, package lists, network"
 
     # Report the desktop before applying any desktop-specific settings.
@@ -785,11 +802,18 @@ preflight() {
     fi
     while true; do sudo -n true; sleep 60; kill -0 "$$" 2>/dev/null || exit; done 2>/dev/null &
     SUDO_KEEPALIVE=$!
-    trap cleanup EXIT
 }
 
 # Runs however the script ends, including a crash.
 cleanup() {
+    local rc=$?
+    # set -e can end the run with nothing said, and a run that just stops looks
+    # like one that finished. Name the step, and that the later ones didn't run.
+    if [[ $rc -ne 0 && "${MAIN_DONE:-0}" -eq 0 ]]; then
+        printf '\n %s✗ stopped early%s during "%s" — the steps after it did NOT run.\n   Re-running is safe: whatever is already done is skipped.\n\n' \
+            "$RED$BOLD" "$RESET" "${STEP_NAME:-startup}" >&2
+    fi
+
     # The loop's sleep is its own process and outlives a killed loop. Note it
     # first, stop the loop so it can't start another, then take the sleep.
     if [[ -n "${SUDO_KEEPALIVE:-}" ]]; then
@@ -818,7 +842,9 @@ install_packages() {
     local cachyos_pkgs=() omarchy_repo_pkgs=()
     if [[ "$(distro_id)" == cachyos ]]; then
         [[ -f "$PKG_DIR/pacman-cachyos.txt" ]] || die "missing package list: $PKG_DIR/pacman-cachyos.txt"
-        pacman-conf --repo-list | grep -q '^cachyos' \
+        # Captured, not piped: grep -q exiting early can hand pipefail a 141.
+        local repos; repos="$(pacman-conf --repo-list 2>/dev/null || true)"
+        grep -q '^cachyos' <<<"$repos" \
             || die "this CachyOS install has no CachyOS repositories configured; restore its repository configuration first."
         mapfile -t cachyos_pkgs < <(read_list "$PKG_DIR/pacman-cachyos.txt")
         info "CachyOS install — using its repositories and gaming packages."
@@ -888,7 +914,21 @@ install_packages() {
     # dependencies pulled in behind the packages we asked for.
     local before after
     before="$(pacman -Qq | sort)"
-    sudo pacman "$sync" --needed --noconfirm "${pkgs[@]}"
+    if ! sudo pacman "$sync" --needed --noconfirm "${pkgs[@]}"; then
+        # An install image a few months old doesn't know the keys newer packages
+        # are signed with, and the upgrade that would bring them is the very thing
+        # being refused. Take the keyrings first, then try the whole thing again.
+        warn "the package install failed — refreshing the signing keys and trying once more"
+        local keyrings=() k
+        for k in archlinux-keyring cachyos-keyring omarchy-keyring; do
+            pacman -Qq "$k" >/dev/null 2>&1 && keyrings+=("$k")
+        done
+        local ksync=-S; [[ $sync == -Syu ]] && ksync=-Sy
+        [[ ${#keyrings[@]} -eq 0 ]] \
+            || sudo pacman "$ksync" --needed --noconfirm "${keyrings[@]}" || true
+        sudo pacman "$sync" --needed --noconfirm "${pkgs[@]}" \
+            || die "pacman couldn't install the packages — its own message is just above. Everything after this needs them, so nothing else was run; fix that and re-run."
+    fi
     after="$(pacman -Qq | sort)"
 
     local new_all=() new_wanted=()
@@ -933,7 +973,8 @@ omarchy_repo_packages() {
     [[ ${#wanted[@]} -gt 0 ]] || return 0
 
     local -A in_repo=()
-    if pacman-conf --repo-list 2>/dev/null | grep -qx omarchy; then
+    local repos; repos="$(pacman-conf --repo-list 2>/dev/null || true)"
+    if grep -qx omarchy <<<"$repos"; then
         while IFS= read -r p; do in_repo[$p]=1; done < <(pacman -Slq omarchy 2>/dev/null || true)
     fi
     for p in "${wanted[@]}"; do
@@ -1070,7 +1111,8 @@ ensure_claude_cli() {
         return
     fi
 
-    if curl -fsSL https://claude.ai/install.sh | bash; then
+    if curl -fsSL https://claude.ai/install.sh | bash \
+        && { [[ -x "$BIN_DIR/claude" ]] || have claude; }; then
         # It installs to ~/.local/bin, which isn't on PATH yet this early in the
         # run — export it so the remaining steps can find it.
         export PATH="$BIN_DIR:$PATH"
@@ -1096,7 +1138,10 @@ ensure_codex_cli() {
         return
     fi
 
-    if curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh </dev/null; then
+    # No </dev/null on that sh: the pipe IS its stdin, and redirecting it leaves
+    # sh reading an empty script, which succeeds and installs nothing.
+    if curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh \
+        && { [[ -x "$BIN_DIR/codex" ]] || have codex; }; then
         # Like Claude, Codex installs to ~/.local/bin. It is not on PATH yet this
         # early in the run, so make the command available to the remaining steps.
         export PATH="$BIN_DIR:$PATH"
@@ -1365,12 +1410,12 @@ install_appimage() {
     http="${release##*$'\n'}"
     release="${release%$'\n'*}"
 
-    [[ "$http" == 200 ]] || die "$(github_api_diagnose "$http" "$release" "$(github_had_token)")"
+    [[ "$http" == 200 ]] || { app_fail "$APP_REPORT" "$(github_api_diagnose "$http" "$release" "$(github_had_token)")"; return 1; }
 
     tag="$(release_tag "$release")"
     url="$(release_asset_url "$release" "$APP_ASSET_RE")"
-    [[ -n "$tag" ]] || die "couldn't read a tag from the latest release."
-    [[ -n "$url" ]] || die "no $APP_STEP AppImage asset in release $tag."
+    [[ -n "$tag" ]] || { app_fail "$APP_REPORT" "couldn't read a tag from the latest release."; return 1; }
+    [[ -n "$url" ]] || { app_fail "$APP_REPORT" "no $APP_STEP AppImage asset in release $tag."; return 1; }
     # A versioned asset is only known once the release is read; the digest and
     # checksum-file lookups below need its exact name.
     [[ -n "$APP_ASSET" ]] || APP_ASSET="${url##*/}"
@@ -1411,7 +1456,8 @@ install_appimage() {
         return
     fi
 
-    run mkdir -p "$BIN_DIR" "$APP_DIR" "$APPS_DIR"
+    run mkdir -p "$BIN_DIR" "$APP_DIR" "$APPS_DIR" \
+        || { app_fail "$APP_REPORT" "couldn't create its folders."; return 1; }
 
     info "Downloading $APP_STEP $tag..."
     # Temp file beside the target, moved into place only after it verifies, so an
@@ -1427,7 +1473,8 @@ install_appimage() {
         prune_competing_launchers "$APP_DESKTOP"
         run "stamp version $tag"
     else
-        curl -fL --progress-bar -o "$tmp" "$url" || { rm -f "$tmp"; die "download failed."; }
+        curl -fL --retry 3 --connect-timeout 20 --progress-bar -o "$tmp" "$url" \
+            || { rm -f "$tmp"; app_fail "$APP_REPORT" "download failed."; return 1; }
 
         # Verify before making it executable: this is a binary off the internet
         # about to run with your user's privileges. A failure means a corrupt or
@@ -1435,15 +1482,16 @@ install_appimage() {
         # which only catch a bad transfer is spelled out beside each app's
         # constants.)
         appimage_verify "$tmp" "$tag" "$url" "$digest" "$sums_url" \
-            || { rm -f "$tmp"; die "$APP_STEP download could not be verified — refusing to install it."; }
+            || { rm -f "$tmp"; app_fail "$APP_REPORT" "the download could not be verified — refusing to install it."; return 1; }
 
-        chmod +x "$tmp"
-        mv -f "$tmp" "$APP_IMAGE"
+        chmod +x "$tmp" && mv -f "$tmp" "$APP_IMAGE" \
+            || { rm -f "$tmp"; app_fail "$APP_REPORT" "couldn't write $APP_IMAGE."; return 1; }
 
         curl -fsSL -o "$APP_ICON" "$APP_ICON_URL" \
             || warn "couldn't fetch the icon — the launcher entry will fall back to a generic one"
 
-        write_app_desktop "$APP_KEY"
+        write_app_desktop "$APP_KEY" \
+            || { app_fail "$APP_REPORT" "couldn't write its launcher."; return 1; }
         prune_competing_launchers "$APP_DESKTOP"
         printf '%s\n' "$tag" > "$stamp"
         refresh_desktop_db
@@ -1802,16 +1850,10 @@ verify_sha256sums() {
 # ── poe2-pricer ───────────────────────────────────────────────────────────────
 #
 # A tarball, not an AppImage: the binary goes to ~/.local/bin, and
-# `poe2-pricer setup` writes the Hyprland binds, app launcher entry and icon.
+# `poe2-pricer setup` writes the app launcher entry, icon and Hyprland binds.
 # See the POE2PRICER_* constants for the why.
 install_poe2pricer() {
     step "poe2-pricer"
-
-    if [[ "$DESKTOP" != omarchy ]]; then
-        skip "not Omarchy ($(desktop_label)) — poe2-pricer is a Hyprland overlay"
-        report "poe2-pricer" "SKIPPED (not Omarchy — $(desktop_label))"
-        return 0
-    fi
 
     poe2pricer_deps
 
@@ -1822,12 +1864,12 @@ install_poe2pricer() {
     release="$(github_api_raw "https://api.github.com/repos/$POE2PRICER_REPO/releases/latest")"
     http="${release##*$'\n'}"
     release="${release%$'\n'*}"
-    [[ "$http" == 200 ]] || die "$(github_api_diagnose "$http" "$release" "$(github_had_token)")"
+    [[ "$http" == 200 ]] || { app_fail "poe2-pricer" "$(github_api_diagnose "$http" "$release" "$(github_had_token)")"; return 1; }
 
     tag="$(release_tag "$release")"
     url="$(release_asset_url "$release" "$POE2PRICER_ASSET_RE")"
-    [[ -n "$tag" ]] || die "couldn't read a tag from the latest release."
-    [[ -n "$url" ]] || die "no poe2-pricer x86_64 tarball in release $tag."
+    [[ -n "$tag" ]] || { app_fail "poe2-pricer" "couldn't read a tag from the latest release."; return 1; }
+    [[ -n "$url" ]] || { app_fail "poe2-pricer" "no x86_64 tarball in release $tag."; return 1; }
     asset="${url##*/}"
     # Anchored on /download/ so this can only match a release asset URL.
     sums_url="$(release_asset_url "$release" "/download/[^\"]*/${asset//./\\.}\\.sha256")"
@@ -1844,26 +1886,27 @@ install_poe2pricer() {
         run "stamp version $tag"
         fresh=1
     else
-        run mkdir -p "$BIN_DIR" "$POE2PRICER_DIR"
         info "Downloading poe2-pricer $tag..."
-        local work; work="$(mktemp -d "$POE2PRICER_DIR/.download.XXXXXX")"
-        curl -fL --progress-bar -o "$work/$asset" "$url" \
-            || { rm -rf "$work"; die "download failed."; }
+        local work
+        mkdir -p "$BIN_DIR" "$POE2PRICER_DIR" && work="$(mktemp -d "$POE2PRICER_DIR/.download.XXXXXX")" \
+            || { app_fail "poe2-pricer" "couldn't create its folders."; return 1; }
+        curl -fL --retry 3 --connect-timeout 20 --progress-bar -o "$work/$asset" "$url" \
+            || { rm -rf "$work"; app_fail "poe2-pricer" "download failed."; return 1; }
 
         # Verified before anything is unpacked, let alone made executable.
         verify_sha256sums "$work/$asset" "$sums_url" "$digest" "$asset" "$asset.sha256" \
-            || { rm -rf "$work"; die "poe2-pricer download could not be verified — refusing to install it."; }
+            || { rm -rf "$work"; app_fail "poe2-pricer" "the download could not be verified — refusing to install it."; return 1; }
 
         # Only the binary is taken out, by its exact path in the archive.
         local member="${asset%.tar.gz}/poe2-pricer"
         tar -xzf "$work/$asset" -C "$work" "$member" 2>/dev/null && [[ -f "$work/$member" ]] \
-            || { rm -rf "$work"; die "no $member in $asset."; }
+            || { rm -rf "$work"; app_fail "poe2-pricer" "no $member in $asset."; return 1; }
 
         # Beside the target, then renamed over it: a running daemon keeps its
         # old inode, and an interrupted copy never replaces a working binary.
         install -m755 "$work/$member" "$POE2PRICER_BIN.partial" \
             && mv -f "$POE2PRICER_BIN.partial" "$POE2PRICER_BIN" \
-            || { rm -rf "$work" "$POE2PRICER_BIN.partial"; die "couldn't install $POE2PRICER_BIN."; }
+            || { rm -rf "$work" "$POE2PRICER_BIN.partial"; app_fail "poe2-pricer" "couldn't install $POE2PRICER_BIN."; return 1; }
         rm -rf "$work"
         printf '%s\n' "$tag" > "$stamp"
         ok "poe2-pricer $tag installed to $POE2PRICER_BIN"
@@ -1881,7 +1924,7 @@ install_poe2pricer() {
     return 0
 }
 
-# gtk4 and gtk4-layer-shell are in packages/pacman-omarchy.txt, so the packages
+# gtk4 and gtk4-layer-shell are in packages/pacman.txt, so the packages
 # step brings them in; this only fires under `--only poe2pricer` without them.
 poe2pricer_deps() {
     local missing=() p
@@ -1920,27 +1963,34 @@ poe2pricer_retire_service() {
     return 0
 }
 
-# `poe2-pricer setup` writes the Hyprland binds (loaded from hyprland.lua or
-# .conf), the app launcher entry and its icon. It is idempotent, but it reloads
+# `poe2-pricer setup` writes the app launcher entry, its icon and, on Hyprland,
+# the binds (loaded from hyprland.lua or .conf). It is idempotent, but it reloads
 # Hyprland, so it runs only after an install or update (a new version may bring
-# new binds or launcher changes) or when the snippet or launcher entry is missing.
+# new binds or launcher changes) or when something it wrote is missing.
 #   $1  1 when the binary was just installed or updated
 poe2pricer_setup() {
     local fresh="$1" hypr="$HOME/.config/hypr"
-    if [[ $fresh -eq 0 && ( -f "$hypr/poe2-pricer.lua" || -f "$hypr/poe2-pricer.conf" ) && -f "$APPS_DIR/poe2-pricer.desktop" ]]; then
-        skip "Hyprland binds and app launcher already in place"
+    if [[ $fresh -eq 0 && -f "$APPS_DIR/poe2-pricer.desktop" \
+          && ( "$DESKTOP" != omarchy || -f "$hypr/poe2-pricer.lua" || -f "$hypr/poe2-pricer.conf" ) ]]; then
+        skip "app launcher entry and hotkeys already in place"
         return 0
     fi
     if [[ $DRY_RUN -eq 1 ]]; then
         run "$POE2PRICER_BIN" setup
         return 0
     fi
-    local out
-    if out="$("$POE2PRICER_BIN" setup </dev/null 2>&1)"; then
+    # setup reads the desktop from the session's environment and refuses to guess.
+    # Over SSH or from a TTY there is none, so hand it what preflight worked out.
+    # A session that does say what it is keeps its own value.
+    local session="${XDG_CURRENT_DESKTOP:-}" out
+    if [[ -z "$session" ]]; then
+        case "$DESKTOP" in omarchy) session=Hyprland ;; kde) session=KDE ;; esac
+    fi
+    if out="$(XDG_CURRENT_DESKTOP="$session" "$POE2PRICER_BIN" setup </dev/null 2>&1)"; then
         refresh_desktop_db
-        ok "Hyprland binds and app launcher written (start poe2-pricer from the launcher, then Ctrl+D in game)"
+        ok "app launcher entry and hotkeys set up (start poe2-pricer from the launcher, then Ctrl+D in game)"
     else
-        warn "\`poe2-pricer setup\` failed — run it yourself to add the Hyprland binds and launcher entry: ${out##*$'\n'}"
+        warn "\`poe2-pricer setup\` failed — run it yourself from the desktop to add its launcher entry and hotkeys: ${out##*$'\n'}"
     fi
     return 0
 }
@@ -2211,7 +2261,8 @@ configure_system() {
     configure_brave_filters
     configure_keepassxc_browser
     configure_taskbar
-    configure_network_shares
+    # The network shares are part of --only config too, but main() runs them after
+    # everything else: they are the one thing that stops to ask a question.
 }
 
 # Auto-install Brave extensions via Chromium enterprise policy.
@@ -2601,7 +2652,7 @@ configure_taskbar() {
 
     # Everything below this line — pinned launchers, tray visibility, panel
     # height, stopping and restarting plasmashell — is the Plasma panel and
-    # nothing else. Omarchy's bar is Waybar, which has no pinned-launcher
+    # nothing else. Omarchy's bar is its own shell, which has no pinned-launcher
     # concept at all: there is no equivalent to do instead, so the honest thing
     # is to skip and say so.
     if [[ "$DESKTOP" != kde ]]; then
@@ -3048,30 +3099,35 @@ omarchy_background() {
     fi
 }
 
+# The installed plugin that was cloned from a URL, or nothing.
+omarchy_plugin_from() {
+    local url="$1" d origin
+    for d in "$HOME"/.config/omarchy/plugins/*/; do
+        [[ -d "$d/.git" ]] || continue
+        # `|| true`: a clone with no origin remote exits non-zero, and set -e would
+        # end the whole run over a plugin directory that isn't ours to judge.
+        origin="$(git -C "$d" remote get-url origin 2>/dev/null || true)"
+        # A plugin installed by hand from its README may carry no .git
+        # suffix, or a trailing slash; either is the same repository.
+        origin="${origin%/}"; origin="${origin%.git}"
+        if [[ "$origin" == "${url%.git}" ]]; then printf '%s' "$d"; return 0; fi
+    done
+    return 0
+}
+
 # Shell plugins: the third-party ones from git, and the retired ones removed.
 omarchy_plugins() {
-    local url found d origin
+    local url found
 
     for url in "${OMARCHY_PLUGINS_GIT[@]}"; do
-        found=""
-        for d in "$HOME"/.config/omarchy/plugins/*/; do
-            [[ -d "$d/.git" ]] || continue
-            # `|| true`: a clone with no origin remote exits non-zero, and set -e would
-            # end the whole run over a plugin directory that isn't ours to judge.
-            origin="$(git -C "$d" remote get-url origin 2>/dev/null || true)"
-            # A plugin installed by hand from its README may carry no .git
-            # suffix, or a trailing slash; either is the same repository.
-            origin="${origin%/}"; origin="${origin%.git}"
-            if [[ "$origin" == "${url%.git}" ]]; then
-                found="$d"
-                break
-            fi
-        done
+        found="$(omarchy_plugin_from "$url")"
         if [[ -n "$found" ]]; then
             skip "$(basename "${found%/}") already installed"
             continue
         fi
-        if run omarchy plugin add "$url" --yes; then
+        # The clone is what counts, not the exit status: with no shell running yet
+        # (SSH, a TTY) the CLI installs the plugin and then fails to tell the shell.
+        if run omarchy plugin add "$url" --yes || [[ -n "$(omarchy_plugin_from "$url")" ]]; then
             ok "installed $(basename "$url" .git)"
             report "Omarchy plugins" "added $(basename "$url" .git)"
             OMARCHY_SHELL_DIRTY=1
@@ -3696,6 +3752,7 @@ ensure_path() {
 
 # ── run ───────────────────────────────────────────────────────────────────────
 main() {
+    trap cleanup EXIT
     banner
     if [[ $DRY_RUN -eq 1 ]]; then
         printf '   %sDRY RUN%s — showing what would happen. Nothing will be changed.\n' \
@@ -3704,33 +3761,53 @@ main() {
 
     preflight
     wanted packages     && install_packages
-    wanted vesktop      && install_vesktop
+    wanted vesktop      && attempt install_vesktop
     # Cached after the packages step, which is what installs gh on a fresh box.
     # Not exported: child processes (the CLI installers) never see it.
     GITHUB_TOKEN_CACHE="$(github_token)"
-    wanted streamhub    && install_streamhub
-    wanted gammagui     && install_gammagui
-    wanted lorerim      && install_lorerim
-    wanted wotlk        && install_wotlk
-    wanted musicai      && install_musicai
-    wanted kvistcode    && install_kvistcode
-    wanted protonplus   && install_protonplus
-    wanted poe2pricer   && install_poe2pricer
+    wanted streamhub    && attempt install_streamhub
+    wanted gammagui     && attempt install_gammagui
+    wanted lorerim      && attempt install_lorerim
+    wanted wotlk        && attempt install_wotlk
+    wanted musicai      && attempt install_musicai
+    wanted kvistcode    && attempt install_kvistcode
+    wanted protonplus   && attempt install_protonplus
+    wanted poe2pricer   && attempt install_poe2pricer
     wanted config       && configure_system
     wanted omarchy      && configure_omarchy
+    # Last on purpose. A first run asks for the server here, and an unanswered
+    # question must not be what stands between you and a configured desktop.
+    if wanted config; then configure_network_shares; fi
 
     if [[ $DRY_RUN -eq 1 ]]; then
         box "$BOLD$YELLOW" \
             "Dry run complete" \
             "Nothing was installed, changed or downloaded."
         printf '\n'
-        return
+        MAIN_DONE=1
+        [[ ${#FAILED_STEPS[@]} -eq 0 ]] || { warn "couldn't be checked: ${FAILED_STEPS[*]}"; return 1; }
+        return 0
+    fi
+
+    # A kernel upgrade takes the running kernel's modules with it, so anything not
+    # loaded yet (cifs for the network shares, say) fails until a reboot.
+    if [[ ! -d "/usr/lib/modules/$(uname -r)" ]]; then
+        warn "the kernel was upgraded — reboot before using the network shares or plugging in new hardware"
     fi
 
     local mins=$((SECONDS / 60)) secs=$((SECONDS % 60))
-    box "$BOLD$GREEN" \
-        "✓ Done in ${mins}m ${secs}s" \
-        "Nothing left to do by hand."
+    if [[ ${#FAILED_STEPS[@]} -eq 0 ]]; then
+        box "$BOLD$GREEN" \
+            "✓ Done in ${mins}m ${secs}s" \
+            "Anything that needs a look is listed below."
+    else
+        local failed
+        mapfile -t failed < <(fold -s -w $(( BOX_W - 4 )) <<<"Failed: ${FAILED_STEPS[*]}")
+        box "$BOLD$YELLOW" \
+            "Finished in ${mins}m ${secs}s, but not everything worked" \
+            "${failed[@]}" \
+            "Re-run to try those again; the rest is skipped."
+    fi
 
     if [[ ${#SUMMARY[@]} -gt 0 ]]; then
         printf '\n%s  What changed%s\n' "$BOLD" "$RESET"
@@ -3758,10 +3835,11 @@ main() {
     printf '    %sMusicAIPlayer.AppImage%s  music for long coding sessions (YouTube import, ACE-Step)\n' "$BOLD" "$RESET"
     printf '    %skvistcode%s             Claude, Codex, Grok, local and ACP agents side by side\n' "$BOLD" "$RESET"
     printf '    %sProtonPlus.AppImage%s   install and update Proton, Wine, DXVK and VKD3D\n' "$BOLD" "$RESET"
-    if [[ "$DESKTOP" == omarchy ]]; then
-        printf '    %spoe2-pricer%s           Path of Exile 2 price checker (Ctrl+D in game once open)\n' "$BOLD" "$RESET"
-    fi
+    printf '    %spoe2-pricer%s           Path of Exile 2 price checker (Ctrl+D in game once open)\n' "$BOLD" "$RESET"
     printf '    %s(or find everything in the app menu)%s\n\n' "$DIM" "$RESET"
+
+    MAIN_DONE=1
+    [[ ${#FAILED_STEPS[@]} -eq 0 ]]
 }
 
 # Only auto-run when executed. Sourcing the script (as tests/run.sh does) just

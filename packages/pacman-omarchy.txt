@@ -7,8 +7,3 @@
 # Proton's own Linux libraries; the CLI is the smallest package that pulls them
 # in. The GTK app would do as well, but this box has no use for its window.
 proton-vpn-cli               # ProtonVPN libraries, driven by Proton for Omarchy
-
-# poe2-pricer (install.sh's poe2pricer step) is a prebuilt binary that links
-# these at runtime for its in-game overlay. Hyprland-only, so Omarchy-only.
-gtk4                         # poe2-pricer's UI toolkit
-gtk4-layer-shell             # puts poe2-pricer's overlay over the game window

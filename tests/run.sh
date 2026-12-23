@@ -117,7 +117,7 @@ else
 fi
 
 mapfile -t om < <(read_list "$REPO_ROOT/packages/pacman-omarchy.txt")
-check_eq "pacman-omarchy.txt parses to the Proton CLI and poe2-pricer's GTK libraries" "proton-vpn-cli gtk4 gtk4-layer-shell" "${om[*]}"
+check_eq "pacman-omarchy.txt parses to the Proton CLI" "proton-vpn-cli" "${om[*]}"
 if printf '%s\n' "${real[@]}" | grep -qx 'proton-vpn-gtk-app\|proton-vpn-cli'; then
     fail "no Proton client is in the shared list" "it belongs to the Omarchy-only Proton for Omarchy widget"
 else
@@ -205,8 +205,8 @@ fi
 
 
 # AgentTileCLI was dropped from the setup, and its build-only dependencies with
-# it. Nothing else in the list needs them, so they must not creep back in.
-for p in rust gtk4 vte4 libadwaita gtksourceview5; do
+# it. Nothing else in the list needs these (gtk4 came back for poe2-pricer).
+for p in rust vte4 libadwaita gtksourceview5; do
     if printf '%s\n' "${real[@]}" | grep -qx "$p"; then
         fail "pacman.txt no longer installs $p" "it was only there for AgentTileCLI"
     else
@@ -617,6 +617,26 @@ fi
 # ── nothing may block on stdin ────────────────────────────────────────────────
 group "No step can hang waiting for input"
 
+# Run the step against a curl that serves a tiny installer. The installer has to
+# actually reach sh: a redirect on the end of that pipe makes sh read nothing,
+# exit 0, and get reported as a successful install.
+cli_home="$tmp/cli"; mkdir -p "$cli_home"
+cli_run() { # function, installer text
+    ( set -euo pipefail
+      HOME="$cli_home"; BIN_DIR="$cli_home/bin"; DRY_RUN=0; export BIN_DIR
+      have() { return 1; }
+      curl() { printf '%s\n' "$CLI_BODY"; }
+      CLI_BODY="$2"; "$1" 2>&1 )
+}
+for cli in claude codex; do
+    rm -rf "$cli_home/bin"
+    out="$(cli_run "ensure_${cli}_cli" "mkdir -p \"\$BIN_DIR\"; : > \"\$BIN_DIR/$cli\"; chmod +x \"\$BIN_DIR/$cli\"")"
+    [[ -x "$cli_home/bin/$cli" ]] && pass "the $cli installer is really run" || fail "the $cli installer is really run" "$out"
+    rm -rf "$cli_home/bin"
+    out="$(cli_run "ensure_${cli}_cli" "true")"
+    check_contains "a $cli installer that installs nothing is reported as failed" "install failed" "$out"
+done
+
 # Kvistcode runs Claude and Codex in its panes, so its step prepares both CLIs.
 if awk '/^install_kvistcode\(\)/' "$SCRIPT" | grep -qF 'ensure_claude_cli' &&
    awk '/^install_kvistcode\(\)/' "$SCRIPT" | grep -qF 'ensure_codex_cli'; then
@@ -989,7 +1009,7 @@ group "Prebuilt AppImages: install flow (all apps)"
 for app in "${APPIMAGE_KEYS[@]}"; do
     ( appimage_load "$app" ) >/dev/null 2>&1 && pass "$app has an AppImage spec" || fail "$app has an AppImage spec"
     [[ "$(type -t "install_$app")" == function ]] && pass "install_$app exists" || fail "install_$app exists"
-    grep -qE "wanted $app +&& +install_$app" "$SCRIPT" && pass "$app runs from main()" || fail "$app runs from main()"
+    grep -qE "wanted $app +&& +attempt install_$app" "$SCRIPT" && pass "$app runs from main()" || fail "$app runs from main()"
 done
 
 for app in "${APPIMAGE_KEYS[@]}"; do
@@ -1455,9 +1475,11 @@ pp_fixture() {
     cat > "$root/poe2-pricer" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >> "$HOME/poe2-calls.log"
+printf '%s\n' "$XDG_CURRENT_DESKTOP" >> "$HOME/poe2-desktop.log"
+[ -n "$XDG_CURRENT_DESKTOP" ] || { echo "poe2-pricer: setup does not recognise this desktop"; exit 1; }
 if [ "$1" = setup ]; then
     mkdir -p "$HOME/.config/hypr" "$HOME/.local/share/applications"
-    : > "$HOME/.config/hypr/poe2-pricer.lua"
+    [ "$XDG_CURRENT_DESKTOP" != Hyprland ] || : > "$HOME/.config/hypr/poe2-pricer.lua"
     : > "$HOME/.local/share/applications/poe2-pricer.desktop"
 fi
 SH
@@ -1488,6 +1510,7 @@ pp_install() {
     local c="$1"
     (   set -euo pipefail
         HOME="$c/home"; DRY_RUN=0; DESKTOP="${PP_DESKTOP:-omarchy}"
+        XDG_CURRENT_DESKTOP="${PP_SESSION:-}"      # empty: an SSH or TTY run
         BIN_DIR="$HOME/.local/bin"; APPS_DIR="$HOME/.local/share/applications"
         POE2PRICER_BIN="$BIN_DIR/poe2-pricer"
         POE2PRICER_DIR="$HOME/.local/share/poe2-pricer"
@@ -1577,16 +1600,21 @@ pp_refused "a release without the .sha256 refuses the install" "" "" nosums
 
 pp="$tmp/pp-kde"; mkdir -p "$pp/home"; pp_fixture "$pp"
 out="$(PP_DESKTOP=kde pp_install "$pp" 2>&1)"; rc=$?
-check_eq "not Omarchy: exits 0" "0" "$rc"
-check_contains "not Omarchy: says why it skipped" "not Omarchy" "$out"
-[[ ! -e "$pp/curl.log" && ! -e "$pp/home/.local/bin/poe2-pricer" ]] && pass "not Omarchy: nothing fetched or installed" || fail "not Omarchy: nothing fetched or installed"
+check_eq "KDE: exits 0" "0" "$rc"
+[[ -x "$pp/home/.local/bin/poe2-pricer" ]] && pass "KDE: the binary is installed" || fail "KDE: the binary is installed" "$out"
+check_eq "KDE: setup is told the desktop when the session doesn't say" "KDE" "$(cat "$pp/home/poe2-desktop.log")"
+PP_DESKTOP=kde pp_install "$pp" >/dev/null 2>&1
+check_eq "KDE: a re-run doesn't wait for Hyprland binds that never come" "setup" "$(cat "$pp/home/poe2-calls.log")"
+pp="$tmp/pp-sess"; mkdir -p "$pp/home"; pp_fixture "$pp"
+PP_DESKTOP=other PP_SESSION=sway pp_install "$pp" >/dev/null 2>&1
+check_eq "a session that names itself is passed through" "sway" "$(cat "$pp/home/poe2-desktop.log")"
 
 out="$(HOME="$tmp/pp-only" GH_TOKEN="$(github_token)" bash "$SCRIPT" --only poe2pricer --desktop omarchy --dry-run 2>&1)"; rc=$?
 check_eq "--only poe2pricer is a valid step" "0" "$rc"
 check_contains "--only poe2pricer --dry-run would run setup" "poe2-pricer setup" "$out"
 [[ ! -e "$tmp/pp-only" ]] && pass "--only poe2pricer --dry-run writes nothing" || fail "--only poe2pricer --dry-run writes nothing" "$(find "$tmp/pp-only")"
 
-check_contains "gtk4-layer-shell is an Omarchy package" "gtk4-layer-shell" "$(read_list "$REPO_ROOT/packages/pacman-omarchy.txt")"
+check_contains "gtk4-layer-shell is installed on every desktop" "gtk4-layer-shell" "$(read_list "$REPO_ROOT/packages/pacman.txt")"
 
 # The contract with the real release: one asset matches, its .sha256 exists,
 # and the published tarball passes the installer's own check.
@@ -1821,6 +1849,19 @@ if grep -q '^plugin add https://example.com/acme/other.git --yes$' "$pg_log"; th
 else
     fail "a missing plugin is added without --enable (the layout step places it)" "$(cat "$pg_log")"
 fi
+# With no shell running the CLI clones the plugin, then exits 1. It is installed.
+cat > "$pg_bin/omarchy" <<'SH'
+#!/bin/sh
+[ "$3" = https://example.com/acme/other.git ] || exit 1
+git init -q "$HOME/.config/omarchy/plugins/acme.other"
+git -C "$HOME/.config/omarchy/plugins/acme.other" remote add origin "$3"
+exit 1
+SH
+out="$( HOME="$pg_home"; PATH="$pg_bin:$PATH"; DRY_RUN=0
+  OMARCHY_PLUGINS_GIT=(https://example.com/acme/other.git https://example.com/acme/broken.git)
+  omarchy_plugins 2>&1 )"
+check_contains "a plugin that landed counts, whatever the CLI's exit status" "installed other" "$out"
+check_contains "a plugin that didn't land is still a warning" "couldn't install the shell plugin from https://example.com/acme/broken.git" "$out"
 
 # ── retired QML patches ───────────────────────────────────────────────────────
 # Omarchy 4.6 gives a replacement bar's widgets no first-party services (the
@@ -2364,6 +2405,64 @@ if grep -qx 'protonup-qt' <(read_list "$REPO_ROOT/packages/pacman-cachyos.txt");
 else
     pass "protonup-qt is no longer installed on CachyOS"
 fi
+
+# ── one failure doesn't take the rest with it ─────────────────────────────────
+group "A failed step is contained and reported"
+
+# The whole of main(), with every step replaced by one that logs its name.
+main_run() { # env knobs: FAIL_STEP (an app that fails), ABORT_STEP (a step that dies)
+    ( set -euo pipefail
+      preflight() { step Preflight; DESKTOP=omarchy; }
+      github_token() { :; }
+      s() { echo "RAN $1"; if [[ "${FAIL_STEP:-}" == "$1" ]]; then app_fail "$1" "no download"; return 1; fi; }
+      install_packages() { step "Repo packages"; echo "RAN packages"; [[ "${ABORT_STEP:-}" != packages ]] || false; }
+      for a in vesktop streamhub gammagui lorerim wotlk musicai kvistcode protonplus poe2pricer; do
+          eval "install_$a() { s $a; }"
+      done
+      configure_system() { s config; }; configure_omarchy() { s omarchy; }; configure_network_shares() { s shares; }
+      main ) 2>&1      # out here, so the EXIT trap's message is caught too
+}
+out="$(main_run)"; rc=$?
+check_eq "a clean run exits 0" 0 "$rc"
+check_eq "every step runs, and the network share question comes last" \
+    "packages vesktop streamhub gammagui lorerim wotlk musicai kvistcode protonplus poe2pricer config omarchy shares" \
+    "$(sed -n 's/^RAN //p' <<<"$out" | paste -sd' ')"
+
+out="$(FAIL_STEP=vesktop main_run)"; rc=$?
+[[ $rc -ne 0 ]] && pass "a run with a failed app exits non-zero" || fail "a run with a failed app exits non-zero"
+check_contains "the steps after a failed app still run" "RAN poe2pricer" "$out"
+check_contains "...the desktop config included" "RAN omarchy" "$out"
+check_contains "the closing box names what failed" "Failed: vesktop" "$out"
+if [[ "$out" == *"✓ Done"* ]]; then fail "a run with a failure isn't called done"; else pass "a run with a failure isn't called done"; fi
+
+out="$(ABORT_STEP=packages main_run)"; rc=$?
+[[ $rc -ne 0 ]] && pass "a step that dies ends the run" || fail "a step that dies ends the run"
+check_contains "...and says where it stopped, rather than just stopping" 'stopped early' "$out"
+check_contains "...naming the step" '"Repo packages"' "$out"
+
+# pacman refusing the upgrade (an old image's keyring) gets fresh keys and a retry.
+pk_run() { # PK_FAILS: how many times the big transaction fails
+    ( set -euo pipefail
+      DESKTOP=omarchy; DRY_RUN=0; SKIP_UPGRADE=0; : > "$tmp/pk.log"
+      distro_id() { printf arch; }
+      pacman-conf() { printf 'core\nomarchy\n'; }
+      sudo() { "$@"; }
+      pacman() {
+          case "$*" in
+              "-Qq archlinux-keyring"|"-Qq omarchy-keyring") return 0 ;;
+              "-Qq "*) return 1 ;; -Qq) echo base ;; -Slq*) echo brave-origin-bin ;;
+              *) printf '%s\n' "$*" >> "$tmp/pk.log"
+                 [[ "$*" != *keepassxc* || $(grep -c keepassxc "$tmp/pk.log") -gt ${PK_FAILS:-0} ]] ;;
+          esac
+      }
+      install_packages 2>&1 )
+}
+out="$(PK_FAILS=1 pk_run)"; rc=$?
+check_eq "a package install that fails once is retried and succeeds" 0 "$rc"
+check_contains "the keyrings are refreshed before the retry" "-Sy --needed --noconfirm archlinux-keyring omarchy-keyring" "$(cat "$tmp/pk.log")"
+out="$(PK_FAILS=9 pk_run)"; rc=$?
+[[ $rc -ne 0 ]] && pass "a package install that keeps failing ends the run" || fail "a package install that keeps failing ends the run"
+check_contains "...with a reason" "pacman couldn't install the packages" "$out"
 
 # ── second review pass ────────────────────────────────────────────────────────
 group "Second review pass"

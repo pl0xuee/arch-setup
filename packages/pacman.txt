@@ -12,7 +12,7 @@
 # ── Apps ──────────────────────────────────────────────────────────────
 keepassxc                    # Password manager
 gnome-disk-utility           # Disk management GUI
-lact                         # AMD GPU control (fan curves, undervolt)
+lact                         # GPU control (fan curves, undervolt)
 # freerdp is only an *optional* dep of remmina, so it has to be named
 # explicitly — install remmina alone and you get no RDP plugin at all.
 remmina                      # Remote desktop client
@@ -21,7 +21,7 @@ freerdp                      # Remmina's RDP plugin
 # ── Tools ─────────────────────────────────────────────────────────────
 git
 github-cli                   # the `gh` command; Pingarchy reads GitHub through it
-base-devel                   # makepkg needs it to build the AUR packages
+base-devel                   # compilers and make, for building anything by hand
 fuse2                        # AppImages need libfuse.so.2
 minisign                     # verifies the Tauri apps' signed AppImages (Music AI Player, Kvistcode)
 
@@ -33,6 +33,12 @@ minisign                     # verifies the Tauri apps' signed AppImages (Music 
 # package) is what measures each track's real duration for the crossfade.
 yt-dlp                       # Music AI Player: YouTube import
 ffmpeg                       # Music AI Player: yt-dlp's audio extraction + ffprobe
+
+# ── poe2-pricer ───────────────────────────────────────────────────────
+# A prebuilt binary that links both at runtime, on every desktop: without
+# gtk4-layer-shell it doesn't start at all.
+gtk4                         # poe2-pricer's UI toolkit
+gtk4-layer-shell             # puts poe2-pricer's price card over the game window
 
 # ── General desktop ───────────────────────────────────────────────────
 # Arrived with the desktop-rice step and outlived it. Kept because it is useful
